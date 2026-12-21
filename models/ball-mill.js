@@ -3,26 +3,32 @@ import { rubberPanelGeometry } from './rubber-lining.js';
 import { drumPaintFinish } from './mill-paint.js';
 import { buildMillTransmission } from './mill-transmission.js';
 
-/** Ball-mill teaching model based on the supplied photograph; dimensions are illustrative. */
+import { steelPanelLayout, buildSteelLining } from './mill-grate.js';
+import { buildMillEnds } from './mill-ends.js';
+import { buildMillBearings } from './mill-bearings.js';
+import { FIELD_EQUIPMENT } from '../field-specs.js';
+
+/** Metre-scale assembly. Each card selects the as-labelled length and discharge type. */
 export function createBallMill(options = {}) {
   const requested = Number(typeof options === 'object' ? options?.unit : options);
   const unit = requested === 2 || requested === 3 ? requested : 1;
-  const rubberLined = unit !== 1;
-  const workingLength = unit === 2 ? 4000 : 3600;
+  const card = Object.values(FIELD_EQUIPMENT).find(item=>item.unit===unit);
+  const rubberLined = card.liner === 'rubber';
+  const workingLength = card.length;
+  const halfBody = workingLength / 2000;
   const lengthRatio = workingLength / 3600;
-  const endOffset = 2.2 * (lengthRatio - 1);
   const group = new THREE.Group();
   group.name = unit + '# 球磨机 · ' + (rubberLined ? '橡胶衬板' : '钢衬板');
-  Object.assign(group.userData, {unit, linerMaterial: rubberLined ? 'rubber' : 'steel', workingLengthMM:workingLength});
+  Object.assign(group.userData, {unit, unitsPerMetre:1, insideDiameterMM:2700, linerMaterial: rubberLined ? 'rubber' : 'steel', workingLengthMM:workingLength});
   const parts = [];
   const CY = 2.18;
   const M = {
     shell: new THREE.MeshStandardMaterial({ name: '灰白面漆', color: 0xd3d2c7, metalness: .16, roughness: .58 }),
-    barrel: new THREE.MeshStandardMaterial({ name: '筒体象牙白漆', color: 0xe1dfd3, map:drumPaintFinish(), metalness:.12, roughness:.60 }),
+    barrel: new THREE.MeshStandardMaterial({ name: '筒体象牙白漆', color: 0xd5d2c7, map:drumPaintFinish(), metalness:.12, roughness:.60 }),
     shellEdge: new THREE.MeshStandardMaterial({ name:'白漆法兰', color: 0xbec0b7, metalness: .23, roughness: .52 }),
     darkTeal: new THREE.MeshStandardMaterial({ name:'铸件灰漆', color: 0x555958, metalness: .28, roughness: .56 }),
-    guardYellow: new THREE.MeshStandardMaterial({ name:'齿罩黄漆', color: 0xcd8c07, metalness:.08, roughness:.55 }),
-    guardEdge: new THREE.MeshStandardMaterial({ name:'护罩黄色卷边', color:0xdb9c17, metalness:.12, roughness:.54 }),
+    guardYellow: new THREE.MeshStandardMaterial({ name:'齿罩黄漆', color: 0xe4a210, metalness:.08, roughness:.55 }),
+    guardEdge: new THREE.MeshStandardMaterial({ name:'护罩黄色卷边', color:0xf2bb2f, metalness:.12, roughness:.54 }),
     guardInside: new THREE.MeshStandardMaterial({ name:'齿罩内壁', color:0x393734, metalness:.30, roughness:.60 }),
     flangeRed: new THREE.MeshStandardMaterial({ name:'齿圈连接环红漆', color:0xb6332b, metalness:.13, roughness:.53 }),
     tooth: new THREE.MeshStandardMaterial({ name:'深色齿面', color:0x363533, metalness:.61, roughness:.38 }),
@@ -91,7 +97,7 @@ export function createBallMill(options = {}) {
       for (const xx of [-length / 2, length / 2]) {
         for (const r of [inner, outer]) {
           positions.push(xx, Math.sin(a) * r, Math.cos(a) * r);
-          if (mat === M.barrel) uvs.push((x + xx)/4.4 + .5, a/(2*Math.PI));
+          if (mat === M.barrel) uvs.push((x + xx)/(2*halfBody) + .5, a/(2*Math.PI));
         }
       }
     }
@@ -122,142 +128,137 @@ export function createBallMill(options = {}) {
       b.rotation.y = a;
     }
   }
-  // Keep the back wall and continuous upper/lower strips. Only the front
-  // 120-degree window opens; narrow end bands retain its rectangular outline.
-  const cutSector = angle => Math.cos(angle) > .5;
-  const WINDOW_LENGTH = 3.66 * lengthRatio;
-  const SHELL_LENGTH = 4.4 * lengthRatio;
-  // Explode translations separate the complete assemblies, including all
-  // covers. Bearings stay on the floor as a common assembly datum. The paths
-  // illustrate relationships, not a maintenance or lifting procedure.
+  // Barrel dimensions use the current machine cards. The steel plate layout
+  // also drives the external stud positions, including the two staggered hatches.
+  const opening = rubberLined ? Math.PI/3 : 3*Math.PI/10;
+  const arcs = [[-opening,opening,true],[opening,2*Math.PI-opening,false]];
+  const cutSector = angle => Math.cos(angle) > Math.cos(opening);
+  const tools = {part,mesh,box,cyl,ring,sector,bolts,cachedGeometry,M,CY,halfBody,rubberLined,group,arcs};
   const explosionSteps = [
-    { title: '分开护罩与传动', description: '移开黄色齿轮护罩，观察红色连接环、深色大齿圈和侧面的小齿轮。对比传动轴与支承它的轴承座。', parts: ['gear-guard', 'gear', 'drive', 'pinion-bearings'] },
-    { title: '提起筒体', description: '白漆筒体与端盖一同上移，露出衬板和钢球。端部法兰与筒壁的螺栓随筒体移动。', parts: ['shell'] },
-    { title: '展开筒内', description: rubberLined ? '近侧橡胶筒衬单独移开，露出纵向提升条、两端扇形衬板与独立的钢球层。' : '钢衬板与钢球向前分为两层，分别观察内壁保护层和研磨介质。', parts: rubberLined ? ['liners', 'liner-panel', 'charge'] : ['liners', 'charge'] },
-    { title: '对照支承', description: '两端中空轴成组上移，主轴承与基础留在原位作为装配基准。', parts: ['trunnions', 'bearings'] },
+    { title:'分开护罩与传动', description:'提起黄色上罩，从电机轴沿气动离合器找到小齿轮。小齿轮两侧各有一座支承。',parts:['gear-guard','gear','drive','clutch','pinion-bearings'] },
+    { title:'提起筒体', description:'白漆筒体连同端盖移开，露出内部衬板和钢球。沿筒体观察两处轴向错开的检修人孔。',parts:['shell'] },
+    { title:'展开筒内',description:rubberLined?'单独移开近侧橡胶板，观察纵向提升条、放射状端衬与钢球。':'沿排矿方向分开钢衬板、格子板与簸箕板，观察斜槽和后方的提升室。',parts:rubberLined?['liners','liner-panel','charge']:['liners','grate','scoops','charge'] },
+    { title:'对照支承',description:rubberLined?'升起主轴承上盖，分开进出料部，观察两列鼓形滚子与中空轴。':'升起轴承盖，移开进出料部，观察下方弧形轴瓦和润滑油管。',parts:['bearing-caps','bearings','trunnions','outlet'] },
   ];
-
-  const shell = part('shell', '白漆筒体与端盖', '白漆筒体上的螺栓沿圆周和轴向排列，两端与法兰连接。完整外观显示封闭筒壁；剖视的开口用于观察衬板和钢球，实际运行时筒壁封闭。', [0, 3.35, .5], [0, 4.05, -.35]);
-  const windowArcs = [[-Math.PI / 3, Math.PI / 3, true], [Math.PI / 3, Math.PI * 5 / 3, false]];
-  for (const [a, b, cut] of windowArcs) {
-    if (cut) {
-      sector(shell, 1.14, 1.225, WINDOW_LENGTH, a, b, M.barrel, 0, true);
-      for (const side of [-1, 1]) {
-        sector(shell, 1.14, 1.225, (SHELL_LENGTH - WINDOW_LENGTH) / 2, a, b, M.barrel, side * (SHELL_LENGTH + WINDOW_LENGTH) / 4);
+  const shell = part('shell','白漆筒体与端盖',
+    '筒体内径 2 700 mm，工作长度 '+workingLength+' mm。两端焊接法兰，出料一端连接大齿圈。'+
+    (rubberLined?'筒体螺栓与人孔布置参考现场外观。':'钢衬板两端交错排布，外侧螺柱按展开图对应到每块衬板。'),[0,CY+1.31,.38],[-1.6,4.71,-.48]);
+  for(const [a,b,cut] of arcs) {
+    sector(shell,1.35,1.375,2*halfBody,a,b,M.barrel,0,cut).name='筒壁 · 内径 2700 mm';
+    for(const side of [-1,1])sector(shell,1.375,1.385,.013,a,b,M.shellEdge,side*(halfBody-.083),cut);
+  }
+  const up=V(0,1,0);
+  function stud(x,angle) {
+    const y=Math.sin(angle),z=Math.cos(angle),axis=V(0,y,z),cut=cutSector(angle);
+    for (const [r,h,d,n,material] of [[.042,.012,1.38,20,M.shellEdge],[.026,.026,1.399,6,M.shell],[.014,.028,1.424,12,M.steel]]) {
+      cyl(shell,r,h,material,x,CY+d*y,d*z,'y',n,cut).quaternion.setFromUnitVectors(up,axis);
+    }
+  }
+  function hatch(x,angle) {
+    const door = new THREE.Group();
+    door.position.set(x,CY,0);door.rotation.x=Math.PI/2-angle;
+    door.name='检修人孔盖';shell.add(door);
+    box(door,.676,.049,.448,M.shellEdge,0,1.373,0);
+    box(door,.614,.031,.397,M.shell,0,1.412,0);
+    for(const s of [-1,1]){
+      box(door,.058,.026,.423,M.shellEdge,s*.195,1.431,0);
+      for(const t of [-1,1]){
+        cyl(door,.031,.034,M.steel,s*.195,1.462,t*.14,'y',6);
+        cyl(door,.016,.032,M.darkTeal,s*.195,1.49,t*.14,'y',12);
       }
-    } else {
-      sector(shell, 1.14, 1.225, SHELL_LENGTH, a, b, M.barrel);
     }
   }
-  for (const x of [-2.13 - endOffset, 2.13 + endOffset]) sector(shell, 1.22, 1.268, .11, 0, Math.PI * 2, M.shellEdge, x);
-  // The site photos show rows across the *whole* cylindrical surface.
-  // An individual washer and nut belong to the wall piece beneath them.
-  for (let row=0; row<16; row++) {
-    const a = (row+.24)*Math.PI/8, ny=Math.sin(a), nz=Math.cos(a);
-    const outward = V(0, ny, nz);
-    for (let i=0; i<11; i++) {
-      const x=(-2.0+i*.40)*lengthRatio, cut=cutSector(a) && Math.abs(x)<WINDOW_LENGTH/2;
-      cyl(shell,.044,.014,M.shellEdge,x,CY+1.232*ny,1.232*nz,'y',12,cut).quaternion.setFromUnitVectors(V(0,1,0),outward);
-      cyl(shell,.029,.041,M.shell,x,CY+1.251*ny,1.251*nz,'y',6,cut).quaternion.setFromUnitVectors(V(0,1,0),outward);
+  if(rubberLined) {
+    for(let i=0;i<18;i++) {
+      const a=(i+.5)*Math.PI/9;
+      const count=unit===2?14:12;
+      for(let j=0;j<count;j++){
+        const x=2*halfBody*((j+.5)/count-.5);
+        if((i===4&&Math.abs(x-.88)<.34)||(i===13&&Math.abs(x+.88)<.34))continue;
+        stud(x,a);
+      }
     }
-  }
-  for (const x of [-WINDOW_LENGTH / 2, WINDOW_LENGTH / 2]) {
-    sector(shell, 1.134, 1.237, .045, -Math.PI / 3, Math.PI / 3, M.steelBright, x);
-  }
-  for (const sign of [-1, 1]) {
-    const x = sign * (2.24 + endOffset);
-    sector(shell, .53, 1.27, .15, 0, Math.PI * 2, M.shellEdge, x);
-    sector(shell, 1.22, 1.3, .18, 0, Math.PI * 2, M.shellEdge, x);
-    // The end covers remain legible around the central inspection window.
-    const coverGeo = cachedGeometry('open-end-cover', () => new THREE.LatheGeometry(
-      [[1.18,-.225],[.56,.225],[.306,.225],[.306,.166],[1.102,-.225],[1.18,-.225]].map(p => new THREE.Vector2(...p)), 64));
-    mesh(shell, coverGeo, M.shell, sign * (2.48 + endOffset), CY, 0).rotation.z = -sign * Math.PI / 2;
-    ring(shell, 1.276, .022, M.steelBright, sign * (2.335 + endOffset), CY, 0);
-    bolts(shell, sign * (2.35 + endOffset), 1.245, 40, .037, M.shellEdge);
-    sector(shell, .4, .58, .1, 0, Math.PI * 2, M.steel, sign * (2.76 + endOffset));
-    bolts(shell, sign * (2.83 + endOffset), .505, 12, .034);
-  }
-  // The inspection cover, lifting eyes, and seam fasteners give the shell scale.
-  box(shell, .85, .065, .43, M.shellEdge, -.72, 3.43, .02, true);
-  box(shell, .75, .048, .34, M.shellEdge, -.72, 3.48, .02, true);
-  for (const x of [-1.05, -.39]) for (const z of [-.13, .17]) cyl(shell, .03, .045, M.steelBright, x, 3.515, z, 'y', 6, true);
-  for (const x of [-1.55, 1.5]) {
-    const eye = mesh(shell, new THREE.TorusGeometry(.105, .035, 8, 24), M.steel, x, 3.49, -.23, true);
-    eye.rotation.y = Math.PI / 2;
-    box(shell, .2, .075, .22, M.shellEdge, x, 3.4, -.23, true);
+    hatch(.88,Math.PI/2);hatch(-.88,Math.PI*1.5);
+  } else {
+    for(const panel of steelPanelLayout(halfBody)){
+      if(panel.hatch)hatch(panel.x,panel.angle);
+      else for(const x of panel.bolts)stud(x,panel.angle);
+    }
   }
 
-  const liner = part('liners', rubberLined ? '橡胶筒衬与扇形端衬' : '分块钢衬板与紧固件',
-    rubberLined ? '筒壁上的长条沿轴向延伸；到达端面，扇形橡胶衬板围绕中空轴开口径向排列。板块接缝、圆肩凸条与环形收口参考筒内实拍，数量与断面尺寸为示意。'
-      : '1# 球磨机使用钢衬板。保留教学模型照片中成排的矩形金属衬块与紧固件；衬板保护筒壁，并将钢球提升后释放。', [0, 2.63, -.89], [1.45, .65, 2.9]);
-  let frontLiner = null;
+  const liner = part('liners',rubberLined?'橡胶筒衬与扇形端衬':'波形钢衬板与进料端衬',
+    rubberLined?'现场照片中黑色橡胶提升条沿筒壁纵向延伸，端衬呈放射状，中心留有通向中空轴的圆孔。橡胶断面与分块数量按照片示意。'
+      :'1# 展开图中，筒衬沿圆周分成 20 列，各列的长短板交错排列。波形衬面带起钢球，衬板螺栓贯穿筒体。',[0,CY+.62,-1.04],[-2.04,1.23,3.37]);
+  const rotating=[shell,liner];
   if (rubberLined) {
-    frontLiner = part('liner-panel', '近侧橡胶衬板与提升条', '沿筒体轴线，橡胶提升条从较平的筒衬表面凸起。圆肩轮廓和宽板面来自现场照片；拆解时移开近侧这组衬板，便于观察内表面。', [0, 2.45, 1.05], [-2.3, 1.45, 3.65]);
-    const rubber = new THREE.MeshStandardMaterial({ color: 0x393c3d, metalness: .025, roughness: .46 });
-    const rubberAlt = rubber.clone(); rubberAlt.color.setHex(0x323638); rubberAlt.roughness = .50;
-    rubber.name = rubberAlt.name = '模压橡胶';
-    const count = 18, pitch = 2 * Math.PI / count, bays = 3, bayLength = 4.24 * lengthRatio / bays;
-    const panel = rubberPanelGeometry({pitch, length:bayLength - .018});
-    const ends = [-1, 1].map(endSide => rubberPanelGeometry({pitch, endSide}));
-    for (let i = 0; i < count; i++) {
-      const angle = (i + .5) * pitch, cut = cutSector(angle);
-      for (let j = 0; j < bays; j++) {
-        const obj = mesh(cut ? frontLiner : liner, panel, (i + j) % 4 === 0 ? rubberAlt : rubber, (j - 1) * bayLength, CY, 0, cut);
-        obj.rotation.x = -angle;
-        obj.userData.linerRole = 'axial-lifter';
-      }
-      for (const [k, side] of [[0, -1], [1, 1]]) {
-        const obj = mesh(liner, ends[k], i % 4 === 0 ? rubberAlt : rubber, side * endOffset, CY, 0, cut);
-        obj.rotation.x = -angle;
-        obj.userData.linerRole = 'radial-end-plate';
+    const frontLiner=part('liner-panel','近侧橡胶板与提升条','近侧衬板随观察剖面打开。凸起部分的圆肩与宽板面形成连续的轴向提升条，沿筒长能看到板缝。',[0,CY+.29,1.15],[-6.31,.64,4.72]);
+    rotating.push(frontLiner);
+    const rubber=new THREE.MeshStandardMaterial({name:'模压橡胶',color:0x2c3031,metalness:.035,roughness:.51});
+    const alt=rubber.clone();alt.color.setHex(0x2a2e30);alt.roughness=.55;
+    const pitch=2*Math.PI/18,bays=unit===2?4:3,bayLength=(2*halfBody-.10)/bays;
+    for(const [start,end,cut] of arcs)
+      sector(cut?frontLiner:liner,1.341,1.349,2*halfBody-.10,start,end,alt,0,cut).name='橡胶筒衬背面';
+    const panel=rubberPanelGeometry({pitch,length:bayLength-.009});
+    for(let i=0;i<18;i++){
+      const a=(i+.5)*pitch,cut=cutSector(a);
+      for(let j=0;j<bays;j++){
+        const obj=mesh(cut?frontLiner:liner,panel,(i+j)%4===0?alt:rubber,(j-(bays-1)/2)*bayLength,CY,0,cut);
+        obj.rotation.x=-a;obj.userData.linerRole='axial-lifter';
       }
     }
-    for (const side of [-1, 1]) for (const [a,b,cut] of windowArcs) {
-      const collar = sector(liner, .287, .392, .12, a, b, rubber, side * (2.201 + endOffset), cut);
-      collar.userData.linerRole = 'throat-collar';
+    for(const side of [-1,1]){
+      const end=rubberPanelGeometry({pitch:Math.PI/8,endSide:side,halfBody});
+      for(let i=0;i<16;i++){
+        const a=(i+.5)*Math.PI/8;
+        const o=mesh(liner,end,i%4===0?alt:rubber,0,CY,0,cutSector(a));
+        o.rotation.x=-a;o.userData.linerRole='radial-end-plate';
+        const r=.485;
+        cyl(liner,.021,.017,M.steel,side*(halfBody+.125),CY+Math.sin(a)*r,Math.cos(a)*r,'x',6,cutSector(a));
+      }
+      for(const [a,b,cut] of arcs){
+        const collar=sector(liner,.36,.445,.098,a,b,alt,side*(halfBody+.205),cut);
+        collar.userData.linerRole='throat-collar';
+      }
     }
   } else {
-    for (let row = 0; row < 9; row++) {
-      for (let i = 0; i < 24; i++) {
-        const a = i / 24 * Math.PI * 2 + .008;
-        const b = (i + 1) / 24 * Math.PI * 2 - .008;
-        const mid = (a + b) / 2;
-        const cut = cutSector(mid);
-        const x = -1.952 + row * .488;
-        sector(liner, 1.048, 1.143, .476, a, b, (row + i) % 5 === 0 ? M.steelBright : M.steel, x, cut);
-        const stud = cyl(liner, .022, .025, M.dark, x, CY + 1.032 * Math.sin(mid), 1.032 * Math.cos(mid), 'y', 6, cut);
-        stud.quaternion.setFromUnitVectors(V(0, 1, 0), V(0, Math.sin(mid), Math.cos(mid)));
-        if (i % 4 === 0) {
-          sector(liner, 1.012, 1.052, .474, mid - .02, mid + .02, M.dark, x, cut);
-        }
-      }
-    }
-    for (let i = 0; i < 12; i++) {
-      const a = i * Math.PI / 6 + .025;
-      const b = (i + 1) * Math.PI / 6 - .025;
-      sector(liner, .42, 1.08, .065, a, b, M.dark, -2.15, cutSector((a + b) / 2));
-    }
-    // The rotating discharge diaphragm is part of the drum, upstream of
-    // the hollow shaft. Actual slots span the working annulus in the end
-    // face; do not put a stationary screen across the shaft itself.
-    for (const [a,b,cut] of windowArcs) for (const [inner,outer] of
-      [[.01,.40],[.40,.47],[.63,.66],[.81,.84],[.98,1.085]]) {
-      sector(liner, inner, outer, .075, a, b, M.steel, 2.15, cut);
-    }
-    for (let i = 0; i < 48; i++) {
-      const angle = (i + .5) * Math.PI / 24;
-      const rib = sector(liner, .465, .985, .075, -.036, .036, M.dark, 2.15, cutSector(angle));
-      rib.rotation.x = -angle;
-    }
+    const {grate,scoops}=buildSteelLining({...tools,liner});
+    rotating.push(grate,scoops);
   }
 
-  const charge = part('charge', '钢球研磨介质', rubberLined ? '照片中筒底的圆球是钢制研磨介质，黑色筒壁是橡胶衬板。提升条带起球荷，钢球抛落或沿料层滚落，冲击和磨细矿粒。显示的球数、粒径与动画速度为示意。' : '1# 的钢球与钢衬板是两个独立部件。不同粒径的钢球通过冲击和摩擦使矿粒变细；显示的球数、粒径与动画速度为示意。', [-.25, 1.73, .6], [1.45, -.5, 5.35]);
+
+  const charge = part('charge', '钢球研磨介质', rubberLined ? '照片中筒底的圆球是钢制研磨介质，黑色筒壁是橡胶衬板。提升条带起球荷，钢球抛落或沿料层滚落，冲击和磨细矿粒。显示的球数、粒径与动画速度为示意。' : '1# 的钢球与钢衬板是两个独立部件。不同粒径的钢球通过冲击和摩擦使矿粒变细；显示的球数、粒径与动画速度为示意。', [-.25, 1.73, .6], [-.95, -.50, 5.61]);
+  charge.userData.labelBounds=new THREE.Box3(V(-halfBody,CY-1.22,-1.22),V(halfBody,CY+.67,1.14));
   const DRUM_SPEED = .16;
-  const INNER_RADIUS = rubberLined ? .947 : 1.012;
-  const INNER_HALF_LENGTH = rubberLined ? 1.955 + endOffset : 2.1;
-  const ballGeo = new THREE.SphereGeometry(1, 14, 10);
-  const ballCount = 175;
-  const balls = new THREE.InstancedMesh(ballGeo, M.steelBright, ballCount);
+  const INNER_RADIUS = rubberLined ? 1.13 : 1.21;
+  const INNER_HALF_LENGTH = halfBody - (rubberLined ? .165 : .06);
+  const ballGeo = new THREE.SphereGeometry(1, 9, 6);
+  const movingBallCount=66;
+  // Stagger the stationary bed on successive rows. Keep it separate from
+  // the lifted material so the drum never carries the whole charge round.
+  const bed = [];
+  let seed = 17891;
+  const random = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const radiusLimit=INNER_RADIUS-.054, reach=INNER_HALF_LENGTH-.053;
+  // Fill the drum from a slightly sloped free surface down to its circular
+  // invert. Leave out wholly buried rows and keep the two visible end faces.
+  for(let layer=0;layer<=9;layer++) {
+    for(let row=-12;row<=12;row++){
+      const rowZ=(row+.5*(layer%2))*.085;
+      let x=-reach+random()*.068;
+      while(x<reach){
+        const z=rowZ+.016*Math.sin(5*x+row)+.024*(random()-.5);
+        const y=-.456-.08*z-.080*layer+.023*Math.sin(5*x+3*z)+(random()-.5)*(layer===0?.056:.016);
+        const radial=Math.hypot(y,z);
+        if(radial<radiusLimit&&(layer<2||Math.abs(x)>reach-.12||radial>radiusLimit-.115))
+          bed.push({x,y:CY+y,z,depth:layer});
+        x+=.087+random()*.014;
+      }
+    }
+  }
+  const ballCount = movingBallCount + bed.length;
+  const media=M.steelBright.clone();
+  media.name='磨耗钢球';media.roughness=.43;media.metalness=.84;
+  const balls = new THREE.InstancedMesh(ballGeo, media, ballCount);
   balls.name = 'ball-mill-steel-charge';
   balls.userData.labelObstacle = false;
   balls.userData.motionRole = 'steel-charge';
@@ -268,31 +269,30 @@ export function createBallMill(options = {}) {
   charge.add(balls);
   const dummy = new THREE.Object3D();
   const ballData = [];
-  let seed = 17891;
-  const random = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
   for (let i = 0; i < ballCount; i++) {
-    const r = .078 + random() * .058;
-    const x = (random() * 2 - 1) * (rubberLined ? INNER_HALF_LENGTH - .145 : 1.92);
-    const z = (random() - .5) * 1.25;
-    const y = CY - Math.sqrt((.96 - r) ** 2 - z * z) + random() * .22;
+    const rest=bed[i-movingBallCount];
+    const r = .038 + random() * .012;
+    const x = rest?.x ?? (random()*2-1)*(INNER_HALF_LENGTH-.064);
+    const z = rest?.z ?? (random()-.5)*1.25;
+    const y = rest?.y ?? CY-.72;
     // These are explanatory paths, not a contact/DEM simulation. The lifted
     // subset follows the shell's angular speed; the bed never rotates rigidly.
-    const mode = i < 32 ? 'cataract' : i < 66 ? 'cascade' : 'bed';
+    const mode = i < 32 ? 'cataract' : 'cascade';
     const sweep = mode === 'cataract' ? 2.12 : 1.24;
     const liftDuration = sweep / DRUM_SPEED;
-    const dropDuration = mode === 'cataract' ? 2.1 : 3.4;
+    const dropDuration = mode === 'cataract' ? 2.5 : 3.4;
     const rollDuration = mode === 'cataract' ? 4 : 3;
-    ballData.push({ x, y, z, r, phase: random(), mode, sweep, liftDuration, dropDuration, rollDuration,
+    if(!rest)ballData.push({ x, y, z, r, phase: random(), mode, sweep, liftDuration, dropDuration, rollDuration,
       period: liftDuration + dropDuration + rollDuration });
     dummy.position.set(x, y, z);
     dummy.scale.setScalar(r);
     dummy.updateMatrix();
     balls.setMatrixAt(i, dummy.matrix);
-    balls.setColorAt(i, new THREE.Color().setHSL(.13, .025, .44 + random() * .23));
+    balls.setColorAt(i, new THREE.Color().setHSL(.116,.11,.50+random()*.25-.023*(rest?.depth||0)));
   }
   // The low-contrast slurry stays inside the drum. A small number of bright
   // mineral tracers and arrowheads make axial transport visible through the
-  // original rectangular observation window without adding floating labels.
+  // longitudinal section without adding floating labels.
   const flowLayer = new THREE.Group();
   flowLayer.name = 'ball-mill-operation-layer';
   flowLayer.userData.labelObstacle = false;
@@ -316,7 +316,7 @@ export function createBallMill(options = {}) {
     wobble: random() * Math.PI * 2,
     radius: .038 + random() * .017,
   }));
-  const slurryRadius = Math.min(.98, INNER_RADIUS - .014), slurryLevel = -.22;
+  const slurryRadius = INNER_RADIUS - .014, slurryLevel = rubberLined ? -.32 : -.39;
   const slurryShape = new THREE.Shape();
   const rightAngle = Math.asin(slurryLevel / slurryRadius);
   const leftAngle = -Math.PI - rightAngle;
@@ -328,7 +328,7 @@ export function createBallMill(options = {}) {
   slurryShape.closePath();
   const slurryMaterial = new THREE.MeshStandardMaterial({ color: 0x439a94, emissive: 0x123d3c, emissiveIntensity: .15,
     metalness: .12, roughness: .28, transparent: true, opacity: .18, depthWrite: false, side: THREE.DoubleSide });
-  const slurryLength = rubberLined ? 2 * (INNER_HALF_LENGTH - .03) : 3.96;
+  const slurryLength = 2 * (INNER_HALF_LENGTH - .03);
   const slurry = new THREE.Mesh(new THREE.ExtrudeGeometry(slurryShape, { depth: slurryLength, bevelEnabled: false, steps: 1 }), slurryMaterial);
   slurry.name = 'ball-mill-slurry';
   slurry.position.set(-slurryLength / 2, CY, 0);
@@ -359,120 +359,18 @@ export function createBallMill(options = {}) {
   }
   const operationGuide = {
     title: '矿浆如何通过磨机',
-    summary: '左端入料，筒内研磨，右端排料。银色钢球显示提升、抛落与泻落，金色矿粒随青绿色矿浆沿轴向前进。' + (rubberLined ? '本机为橡胶衬板溢流型球磨机。' : '本机为钢衬板格子型球磨机。'),
+    summary: '左端入料，筒内研磨，右端排料。银色钢球显示提升、抛落与泻落，金色矿粒随青绿色矿浆沿轴向前进。' + (rubberLined ? '矿浆从橡胶端衬中心的中空轴溢出。' : '矿浆穿过格子板，由簸箕板提升排出。'),
     steps: [
       { label: '入料', description: '矿石与水经左端中空轴进入筒体；青绿色箭头指向矿浆总体前进方向。', partId: 'trunnions', color: '#79d2c5' },
-      { label: '研磨', description: '衬板随筒体提升钢球，一部分钢球抛落冲击矿粒，另一部分沿料层泻落产生研磨；底部球荷持续翻动。', partId: 'charge', color: '#c7d2cd' },
-      { label: '排料', description: rubberLined ? '料浆达到排矿口高度后，从中空轴溢流排出，进入相应的旋流器分级回路。' : '矿浆经排矿端格子板的孔隙进入排矿通道，送往双螺旋分级机。', partId: 'trunnions', color: '#d6af69' },
+      { label: '研磨', description: '衬板随筒体提升钢球，一部分钢球抛落冲击矿粒，另一部分沿料层泻落产生研磨；下部球层承接落球。', partId: 'charge', color: '#c7d2cd' },
+      { label: '排料', description: rubberLined ? '料浆达到排矿口高度后，从中空轴溢流排出，进入相应的旋流器分级回路。' : '矿浆经排矿端格子板的孔隙进入排矿通道，经簸箕板提升后送往双螺旋分级机。', partId: rubberLined ? 'outlet' : 'grate', color: '#d6af69' },
     ],
   };
 
-  const gearing = part('gear', '大齿圈与红色连接环', '深色齿面与传动侧小齿轮啮合，红色连接环把齿圈固定在筒体端部，两者随筒体旋转。黄色护罩固定不转。', [-2.46, 2.92, .98], [-2.45, .05, -.1]);
-  const gearRotor = new THREE.Group();
-  gearRotor.name = 'ball-mill-girth-rotor';
-  gearRotor.position.set(-2.34, CY, 0);
-  gearing.add(gearRotor);
-  sector(gearRotor, 1.270, 1.396, .23, 0, Math.PI * 2, M.tooth, 0, false, 0);
-  // Bolt holes pass through the web, rather than printing dark dots. Both
-  // axial faces have red paint; the working tooth flanks remain unpainted.
-  const flangeShape = new THREE.Shape();
-  flangeShape.absarc(0,0,1.305,0,Math.PI*2,false);
-  const opening = (x,y,r) => { const p=new THREE.Path();p.absarc(x,y,r,0,Math.PI*2,true);flangeShape.holes.push(p); };
-  opening(0,0,.925);
-  for(let i=0;i<12;i++) {
-    const a=(i+.5)*Math.PI/6;opening(1.20*Math.cos(a),1.20*Math.sin(a),.055);
-  }
-  const flangeGeo = new THREE.ExtrudeGeometry(flangeShape,{depth:.285,curveSegments:28,bevelEnabled:false});
-  flangeGeo.translate(0,0,-.1425);flangeGeo.rotateY(Math.PI/2);
-  mesh(gearRotor,flangeGeo,M.flangeRed).name='ball-mill-red-flange';
-  for(const side of [-1,1]) {
-    bolts(gearRotor,side*.153,1.14,36,.028,M.flangeRed,false,0);
-    ring(gearRotor,1.288,.007,M.flangeRed,side*.145,0,0);
-  }
-  for (let i = 0; i < 108; i++) {
-    const a = i / 108 * Math.PI * 2;
-    const tooth = box(gearRotor, .25, .083, .042, M.tooth, 0, 1.414 * Math.sin(a), 1.414 * Math.cos(a));
-    tooth.rotation.x = Math.PI / 2 - a;
-  }
-
-  // Photo 3 shows a removable hollow crescent. A fixed rear arc and two
-  // uprights stay on the base when the near upper section is lifted away.
-  const guard = part('gear-guard', '黄色齿轮护罩（可拆上段）', '护罩与齿圈之间留有间隙。剖视隐去近侧的弧形罩板，可见深色齿面和红色连接环；拆解中上段向上分离，两侧立座仍留在基础上。分段位置、尺寸为示意。',
-    [-2.34 - endOffset, 3.35, 1.13], [-.62, 2.7, 1.55]);
-  const lifted = new THREE.Group();
-  lifted.name='ball-mill-guard-segment';lifted.position.set(-2.34-endOffset,CY,0);guard.add(lifted);
-  const casing = new THREE.Group();
-  casing.name='ball-mill-fixed-gear-housing';casing.userData.partId='gear-guard';
-  casing.position.copy(lifted.position);group.add(casing);
-  const split = Math.PI*.53;
-  function coverArc(root,a,b,cut){
-    sector(root,1.588,1.624,.42,a,b,M.guardYellow,0,cut,0);
-    sector(root,1.568,1.587,.416,a,b,M.guardInside,0,cut,0);
-    for (const side of [-1,1]){
-      sector(root,1.487,1.626,.042,a,b,M.guardYellow,side*.218,cut,0);
-      sector(root,1.602,1.635,.027,a,b,M.guardEdge,side*.243,cut,0);
-    }
-    // Rim of the open rectangular channel at each mating face.
-    for(const angle of [a,b]){
-      const fromYZ=(r)=>[r*Math.sin(angle),r*Math.cos(angle)];
-      const flange=(w,h,d,r,x,mat) => {
-        const [y,z]=fromYZ(r),p=box(root,w,h,d,mat,x,y,z,cut);p.rotation.x=-angle;return p;
-      };
-      for(const side of [-1,1])flange(.056,.051,.155,1.555,side*.24,M.guardEdge);
-      flange(.52,.051,.039,1.623,0,M.guardEdge);
-      for(const side of [-1,1]) {
-        const [y,z]=fromYZ(1.55);
-        const head=cyl(root,.022,.064,M.dark,side*.25,y,z,'y',6,cut);
-        head.rotation.x=-angle;
-      }
-    }
-  }
-  coverArc(lifted,.013,split-.014,true);
-  coverArc(casing,split+.014,Math.PI-.013,false);
-  for(const sign of [-1,1]){
-    const z=sign*1.571;
-    box(casing,.42,1.69,.104,M.guardYellow,0,-.86,z);
-    for(const side of [-1,1])box(casing,.04,1.69,.152,M.guardYellow,side*.219,-.86,z);
-    box(casing,.53,.052,.216,M.guardEdge,0,-.022,z);
-    box(casing,.54,.075,.32,M.dark,0,-1.73,z);
-    box(casing,.54,.41,.33,M.base,0,-1.96,z);
-    // Lower access hatch with a return lip and bolted corners.
-    box(casing,.34,.45,.028,M.guardEdge,0,-.49,z+sign*.076);
-    box(casing,.30,.41,.03,M.guardYellow,0,-.49,z+sign*.095);
-    for(const xx of [-.125,.125])for(const yy of [-.65,-.33])cyl(casing,.017,.022,M.dark,xx,yy,z+sign*.115,'z',6);
-  }
-  // Small red bridge handle seen on the fixed-yellow skin in the photo.
-  for(const y of [.39,.64])cyl(lifted,.016,.13,M.flangeRed,-.02,y,1.60-y*.28,'z',10,true);
-  const handle = box(lifted,.03,.264,.034,M.flangeRed,-.02,.515,1.52,true);
-  handle.rotation.x=-.27;
-  instanceRepeatedMeshes(casing);
-
-  const { drive, pinion, support } = buildMillTransmission({
-    part, mesh, box, cyl, sector, ring, bolts, M, CY, endOffset, cachedGeometry,
-  });
-
-  const feed = part('trunnions', rubberLined ? '中空轴与溢流排矿口' : '中空轴与排矿通道',
-    rubberLined ? '设备标示卡确认本机为溢流型。扇形橡胶端衬在中空轴孔周围收口；矿浆经排矿端溢出。孔径、端衬断面和排矿端细节为原理示意。' : '设备标示卡确认 1# 为格子型。矿浆通过排矿端格子孔进入排矿通道；本图以格栅示意通流关系，孔形和数量未经实测。', [-3.56, 2.7, 0], [0, 1.9, 0]);
-  for (const side of [-1, 1]) {
-    sector(feed, .26, .325, 1.12, 0, Math.PI * 2, M.steel, side * 3.01);
-    sector(feed, .257, .377, .09, 0, Math.PI * 2, M.shellEdge, side * 3.56);
-    bolts(feed, side * 3.63, .328, 12, .029);
-    // Hollow bell mouth visible in the supplied teaching model photograph.
-    const flare = new THREE.CylinderGeometry(.51, .28, .43, 48, 1, true);
-    flare.rotateZ(-side * Math.PI / 2);
-    const mouthMaterial = M.steel.clone();
-    mouthMaterial.side = THREE.DoubleSide;
-    mesh(feed, flare, mouthMaterial, side * 3.76, CY, 0);
-    ring(feed, .506, .028, M.steelBright, side * 3.975, CY, 0);
-  }
-
-  // Only the working barrel is longer on 2#. Slide end assemblies intact;
-  // this keeps the gear teeth, steel balls and supports at their normal size.
-  if (endOffset) {
-    for (const assembly of [gearing, drive, support, feed]) for (const child of assembly.children)
-      child.position.x += (assembly === gearing || assembly === drive ? -1 : Math.sign(child.position.x)) * endOffset;
-    for (const p of parts) if (['gear','drive','bearings','trunnions'].includes(p.id)) p.anchor.x -= endOffset;
-  }
+  const {inlet,outlet}=buildMillEnds({...tools,shell});
+  rotating.push(inlet,outlet);
+  const {support,caps}=buildMillBearings(tools);
+  const {gearRotor,pinion,rotor,ratio,casing,base}=buildMillTransmission(tools);
 
   // Instance only direct siblings sharing geometry, material and cutaway
   // behavior. Separate part roots and rotating subassemblies remain intact.
@@ -481,7 +379,7 @@ export function createBallMill(options = {}) {
     for (const child of [...root.children]) {
       if (child.isGroup) instanceRepeatedMeshes(child);
       if (!child.isMesh || child.isInstancedMesh) continue;
-      const key = `${child.geometry.uuid}:${child.material.uuid}:${!!child.userData.cutaway}`;
+      const key = [child.geometry.uuid,child.material.uuid,!!child.userData.cutaway,child.userData.linerRole,child.userData.bearingRole].join(':');
       if (!batches.has(key)) batches.set(key, []);
       batches.get(key).push(child);
     }
@@ -489,7 +387,7 @@ export function createBallMill(options = {}) {
       if (repeated.length < 2) continue;
       const first = repeated[0];
       const batch = new THREE.InstancedMesh(first.geometry, first.material, repeated.length);
-      batch.name = 'Repeated ' + first.geometry.type;
+      batch.name = first.name || first.userData.linerRole || first.userData.bearingRole || '重复件 · '+first.geometry.type;
       batch.castShadow = first.castShadow;
       batch.receiveShadow = first.receiveShadow;
       batch.userData = { ...first.userData };
@@ -504,10 +402,11 @@ export function createBallMill(options = {}) {
     }
   }
   for (const p of parts) instanceRepeatedMeshes(p.root);
+  instanceRepeatedMeshes(casing);
+  instanceRepeatedMeshes(base);
 
-  // The shell and liners turn as one drum, while the bearing pedestals,
-  // hopper, trunnion feed pipe and drive housing remain stationary.
-  // Keep the public part roots free for the application's explode animation.
+  // The inlet, drum, liners and discharge are one rotating assembly.
+  // Stationary bearing blocks and the guard have independent part roots.
   function drumPivot(root) {
     const pivot = new THREE.Group();
     pivot.position.y = CY;
@@ -519,61 +418,100 @@ export function createBallMill(options = {}) {
     root.add(pivot);
     return pivot;
   }
-  const shellPivot = drumPivot(shell);
-  const linerPivot = drumPivot(liner);
-  const panelPivot = frontLiner && drumPivot(frontLiner);
+  const pivots = rotating.map(drumPivot);
   let elapsed = 0;
   let viewMode = 'cutaway';
+  // Split-off views change visibility and local offsets only. The original
+  // part roots remain available for picking, export and the four-step pose.
+  const dischargePair = parts.filter(p=>['grate','scoops'].includes(p.id));
+  const inspectionIds = {
+    bearings:['bearings','bearing-caps'],
+    inside:['shell','liners','liner-panel','grate','scoops','outlet','charge'],
+    liners:['liners','charge',...(rubberLined?[]:['grate','scoops'])],
+    outlet:rubberLined?['outlet']:['grate','scoops'],
+    transmission:['gear','pinion-bearings','clutch','drive'],
+  };
+  const lamp=new THREE.PointLight(0xffecd0,5.4,7);
+  lamp.position.set(-halfBody+.59,CY+.34,.27);
+  lamp.visible=false;
+  group.add(lamp);
+  let inspection=null;
+  function settleCharge() {
+    // In the axial viewing position a falling ball could pass through
+    // the eye. Keep the moving subset beneath the bed surface instead.
+    for(let i=0;i<movingBallCount;i++){
+      const b=ballData[i];
+      dummy.position.set(b.x,CY-.68,b.z*.77);
+      dummy.scale.setScalar(b.r);
+      dummy.updateMatrix();
+      balls.setMatrixAt(i,dummy.matrix);
+    }
+    balls.instanceMatrix.needsUpdate=true;
+  }
+  function setInspection(kind) {
+    inspection=kind;
+    lamp.visible=kind==='inside';
+    if (kind==='inside' || kind==='liners' || viewMode==='exploded')settleCharge();
+    else if(!kind)update(0);
+    if(kind==='inside')group.traverse(o=>{if(o.userData.cutaway)o.visible=true;});
+    for(const p of parts)p.root.visible=!kind || inspectionIds[kind].includes(p.id);
+    casing.visible=!kind;
+    base.visible=!kind || kind==='transmission';
+    flowLayer.visible=!kind && viewMode==='cutaway';
+    // Isolate the feed-end support and remove its journal to expose the pad.
+    for(const root of [support,caps])for(const obj of root.children)
+      obj.visible=kind!=='bearings' || obj.position.x<0;
+    for(const p of dischargePair){
+      const pivot=p.root.children[0];
+      const shift=kind==='outlet'?(p.id==='grate'?-1:1):0;
+      pivot.position.set(shift*.47,CY,shift*1.39);
+      pivot.traverse(o=>{if(o.userData.cutaway)o.visible=kind==='outlet'||kind==='inside'||viewMode!=='cutaway';});
+    }
+  }
   function setViewMode(view) {
     viewMode = view;
+    setInspection(null);
     // An exploded assembly must retain its real shell and guard; only the
     // section view removes covers to open an inspection window.
     group.traverse(object => { if (object.userData.cutaway) object.visible = viewMode !== 'cutaway'; });
     // Fix the section plane in space whenever its opening is visible.
     const angle = viewMode === 'solid' ? elapsed * DRUM_SPEED : 0;
-    shellPivot.rotation.x = angle;
-    linerPivot.rotation.x = angle;
-    if (panelPivot) panelPivot.rotation.x = angle;
+    for(const pivot of pivots) pivot.rotation.x = angle;
     flowLayer.visible = viewMode === 'cutaway';
   }
   function update(delta) {
     if (viewMode === 'exploded') return;
     elapsed += Math.max(0, Math.min(Number.isFinite(delta) ? delta : 0, .08));
     gearRotor.rotation.x = elapsed * DRUM_SPEED;
-    pinion.rotation.x = -elapsed * DRUM_SPEED * 6;
-    if (viewMode === 'solid') {
-      shellPivot.rotation.x = gearRotor.rotation.x;
-      linerPivot.rotation.x = gearRotor.rotation.x;
-      if (panelPivot) panelPivot.rotation.x = gearRotor.rotation.x;
-    }
-    for (let i = 0; i < ballCount; i++) {
+    pinion.rotation.x = -gearRotor.rotation.x * ratio;
+    rotor.rotation.x = pinion.rotation.x;
+    if (viewMode === 'solid') for(const pivot of pivots) pivot.rotation.x = gearRotor.rotation.x;
+    if (inspection) return;
+    for (let i = 0; i < movingBallCount; i++) {
       const b = ballData[i];
-      let y = b.y - CY + Math.sin(elapsed * 1.4 + b.phase * Math.PI * 2) * .013;
-      let z = b.z + Math.sin(elapsed * 1.13 + b.phase * Math.PI * 2) * .013;
-      if (b.mode !== 'bed') {
-        const t = (elapsed + b.phase * b.period) % b.period;
-        const orbit = INNER_RADIUS - b.r - .035;
-        const releaseAngle = -Math.PI / 2 - b.sweep;
-        const releaseY = orbit * Math.sin(releaseAngle), releaseZ = orbit * Math.cos(releaseAngle);
-        const impactY = -orbit * (b.mode === 'cataract' ? .66 : .78);
-        const impactZ = orbit * (b.mode === 'cataract' ? .52 : .32);
-        if (t < b.liftDuration) {
-          const angle = -Math.PI / 2 - t * DRUM_SPEED;
-          y = orbit * Math.sin(angle);
-          z = orbit * Math.cos(angle);
-        } else if (t < b.liftDuration + b.dropDuration) {
-          const f = (t - b.liftDuration) / b.dropDuration;
-          z = releaseZ + (impactZ - releaseZ) * f;
-          // A parabolic airborne segment and a lower sliding segment explain
-          // the two actions separately. Neither is a calibrated trajectory.
-          y = b.mode === 'cataract'
-            ? releaseY + .08 * f - (releaseY - impactY + .08) * f * f
-            : releaseY + (impactY - releaseY) * f + .015 * Math.sin(Math.PI * f);
-        } else {
-          const f = (t - b.liftDuration - b.dropDuration) / b.rollDuration;
-          y = impactY + (-orbit - impactY) * f;
-          z = impactZ * (1 - f);
-        }
+      let y,z;
+      const t = (elapsed + b.phase * b.period) % b.period;
+      const orbit = INNER_RADIUS - b.r - .035;
+      const releaseAngle = -Math.PI / 2 - b.sweep;
+      const releaseY = orbit * Math.sin(releaseAngle), releaseZ = orbit * Math.cos(releaseAngle);
+      const impactY = -orbit * (b.mode === 'cataract' ? .66 : .78);
+      const impactZ = orbit * (b.mode === 'cataract' ? .52 : .32);
+      if (t < b.liftDuration) {
+        const angle = -Math.PI / 2 - t * DRUM_SPEED;
+        y = orbit * Math.sin(angle);
+        z = orbit * Math.cos(angle);
+      } else if (t < b.liftDuration + b.dropDuration) {
+        const f = (t - b.liftDuration) / b.dropDuration;
+        z = releaseZ + (impactZ - releaseZ) * f;
+        // A parabolic airborne segment and a lower sliding segment explain
+        // the two actions separately. Neither is a calibrated trajectory.
+        y = b.mode === 'cataract'
+          ? releaseY + .08 * f - (releaseY - impactY + .08) * f * f
+          : releaseY + (impactY - releaseY) * f + .015 * Math.sin(Math.PI * f);
+      } else {
+        const f = (t - b.liftDuration - b.dropDuration) / b.rollDuration;
+        y = impactY + (-orbit - impactY) * f;
+        z = impactZ * (1 - f);
       }
       // Bound the complete ball, not just its centre, by the inner lining.
       const maxRadius = INNER_RADIUS - b.r - .008;
@@ -585,6 +523,8 @@ export function createBallMill(options = {}) {
       dummy.updateMatrix();
       balls.setMatrixAt(i, dummy.matrix);
     }
+    balls.instanceMatrix.clearUpdateRanges?.();
+    balls.instanceMatrix.addUpdateRange?.(0,movingBallCount*16);
     balls.instanceMatrix.needsUpdate = true;
     for (let i = 0; i < oreCount; i++) {
       const grain = oreData[i];
@@ -592,7 +532,7 @@ export function createBallMill(options = {}) {
       // Reset occurs at the concealed end band, outside the observation window.
       // Smaller downstream tracers illustrate cumulative size reduction.
       const radius = grain.radius * (1 - .46 * progress);
-      const tracerReach = rubberLined ? INNER_HALF_LENGTH - .06 : 2.025;
+      const tracerReach = INNER_HALF_LENGTH - .06;
       dummy.position.set((2 * progress - 1) * tracerReach,
         CY + grain.y + .034 * Math.sin(elapsed * 1.3 + grain.wobble),
         grain.z + .025 * Math.sin(elapsed + grain.wobble));
@@ -610,5 +550,5 @@ export function createBallMill(options = {}) {
   ore.boundingSphere = balls.boundingSphere.clone();
   group.userData.partIds = parts.map(p => p.id);
   group.userData.description = unit + '# 球磨机 · ' + (rubberLined ? '现场实拍橡胶筒衬、提升条与放射状端衬' : '分块钢衬板') + ' · 结构与运动原理示意';
-  return { group, parts, explosionSteps, operationGuide, update, setViewMode };
+  return { group, parts, explosionSteps, explosionCamera:[-.41,.32,.86], operationGuide, update, setViewMode, setInspection };
 }

@@ -1,160 +1,207 @@
 import * as THREE from 'three';
+import { buildMillMotor } from './mill-motor.js';
 
-// Common external arrangement from the November shop-floor photos. The shaft
-// axes matter here; concealed bearing internals are deliberately not specified.
-export function buildMillTransmission({ part, mesh, box, cyl, sector, ring, bolts, M, CY, endOffset, cachedGeometry }) {
-  const paint = (color, roughness = .56, metalness = .18) =>
-    new THREE.MeshStandardMaterial({ color, roughness, metalness });
-  const mainWhite = paint(0xd3d2c8), baseGray = paint(0x646b6c, .77);
-  const motorGray = paint(0x858b90), motorEdge = paint(0xa2a6a6);
-  const red = paint(0xb03329, .48), redEdge = paint(0x932b25);
-  const casting = paint(0x444a43, .68), castEdge = paint(0x5a6058, .62);
-  const joint = paint(0x222724, .73), oiled = paint(0x383937, .38, .72);
-  const tau = Math.PI * 2;
-  const addGroup = (root, name, x, y, z) => {
-    const g = new THREE.Group();
-    g.name = name; g.position.set(x, y, z); root.add(g);
-    return g;
-  };
-  function plinth(parent, depth, height, lower, upper, material, y) {
-    // Extruded trapezoidal block: a broad concrete foot and narrower top.
-    const geometry = cachedGeometry('mill-plinth:' + [depth,height,lower,upper].join(':'), () => {
-      const shape = new THREE.Shape();
-      shape.moveTo(-lower/2,0); shape.lineTo(lower/2,0);
-      shape.lineTo(upper/2,height); shape.lineTo(-upper/2,height); shape.closePath();
-      const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled:false, steps:1 });
-      g.translate(0,0,-depth/2); g.rotateY(Math.PI/2);
+// The module and the pinion are dimensioned on the drawing. The wheel tooth
+// count is a kinematic estimate from motor speed and working drum speed.
+const moduleMetres = .020, pinionTeeth = 21, gearTeeth = Math.round(pinionTeeth * 187.5 / 20.94);
+const pitch = moduleMetres * gearTeeth / 2;
+const separation = pitch + moduleMetres * pinionTeeth / 2;
+const tau = Math.PI * 2;
+
+export function buildMillTransmission(tools) {
+  const {part, mesh, box, cyl, sector, ring, bolts, M, CY, halfBody, cachedGeometry, group} = tools;
+  const gearX=halfBody+.055, pinY=CY-.35, pinZ=Math.sqrt(separation**2-.35**2);
+  const motorX=gearX+3.075;
+  const {rotor}=buildMillMotor({...tools,motorX,pinY,pinZ});
+  function mount(root,name,x,y,z) {
+    const child=new THREE.Group();
+    child.name=name;
+    child.position.set(x,y,z);
+    root.add(child);
+    return child;
+  }
+  const iron=new THREE.MeshStandardMaterial({name:'传动座深灰铸件',color:0x474d46,roughness:.58,metalness:.32});
+  const black=new THREE.MeshStandardMaterial({name:'密封与结合面',color:0x1c201f,roughness:.54,metalness:.28});
+  const red=new THREE.MeshStandardMaterial({name:'气动离合器红漆',color:0xac271e,roughness:.46,metalness:.19});
+  const edge=new THREE.MeshStandardMaterial({name:'磨耗钢面',color:0x939389,roughness:.39,metalness:.58});
+  function nut(root,x,y,z,r) {
+    cyl(root,r*1.22,.012,M.steel,x,y,z,'y',14);
+    cyl(root,r,.032,edge,x,y+.021,z,'y',6);
+    cyl(root,r*.55,.02,M.dark,x,y+.043,z,'y',10);
+  }
+  function teeth(parent,count,width,phase) {
+    const r=count*moduleMetres/2;
+    const geometry=cachedGeometry('mill-tooth-'+count,()=>{
+      const outline=new THREE.Shape();
+      outline.moveTo(-.022,r-.026);
+      outline.lineTo(-.015,r+.002);
+      outline.lineTo(-.008,r+.019);
+      outline.lineTo(.008,r+.019);
+      outline.lineTo(.015,r+.002);
+      outline.lineTo(.022,r-.026);
+      outline.closePath();
+      const g=new THREE.ExtrudeGeometry(outline,{depth:width,bevelEnabled:false});
+      g.translate(0,0,-width/2);g.rotateY(Math.PI/2);
       return g;
     });
-    mesh(parent,geometry,material,0,y,0);
+    for(let i=0;i<count;i++)mesh(parent,geometry,M.tooth).rotation.x=Math.PI/2-phase-tau*i/count;
+    parent.userData.teeth=count;
   }
-  function nut(parent, x, y, z, radius) {
-    cyl(parent,radius * 1.24,.017,M.steel,x,y,z,'y',16);
-    cyl(parent,radius,radius * .85,M.steelBright,x,y + .016,z,'y',6);
-    cyl(parent,radius * .50,radius * .50,M.dark,x,y + radius * .61,z,'y',10);
+  const wheel=part('gear','大齿圈与连接法兰',
+    '大齿圈固定在出料端。黑色外齿与小齿轮啮合，红色内环通过法兰螺栓带动磨筒回转。大齿圈齿数按标牌转速比估算。',
+    [gearX,3.2,1.47],[2.64,3.10,-1.37]);
+  const gearRotor=mount(wheel,'ball-mill-girth-rotor',gearX,CY,0);
+  const lineAngle=Math.atan2(pinY-CY,pinZ);
+  teeth(gearRotor,gearTeeth,.342,lineAngle);
+  sector(gearRotor,1.766,pitch-.023,.338,0,tau,M.tooth,0,false,0);
+  // Machined windows leave an open web between the rim and the mounting flange.
+  const web=new THREE.Shape();
+  web.absarc(0,0,1.775,0,tau,false);
+  function hole(x,y,r) {
+    const circle=new THREE.Path();circle.absarc(x,y,r,0,tau,true);web.holes.push(circle);
   }
-
-  const pinY = 1.20, pinZ = 1.30;
-  const drive = part('drive','灰色电机与红色联轴器',
-    '灰色电机罩位于筒体侧面。动力沿红色法兰联轴器和传动轴送到小齿轮，再经大齿圈带动筒体。剖视时收起联轴器网罩，便于辨认转动件。',[-3.76,1.44,1.52],[-1.50,.05,2.10]);
-  const pinion = addGroup(drive,'pinion-shaft-and-coupling',-2.34,pinY,pinZ);
-  cyl(pinion,.20,.31,oiled,0,0,0);
-  for(let i=0;i<18;i++){
-    const a=i*tau/18;
-    const tooth=box(pinion,.30,.06,.052,oiled,0,.218*Math.sin(a),.218*Math.cos(a));
-    tooth.rotation.x=Math.PI/2-a;
+  hole(0,0,1.464);
+  for(let i=0;i<16;i++) {
+    const a=(i+.5)*tau/16;
+    hole(1.634*Math.cos(a),1.634*Math.sin(a),.104);
   }
-  cyl(pinion,.085,2.06,M.steel,-.48,0,0);
-  cyl(pinion,.105,.15,oiled,.61,0,0);
-  // The red pair of flanges belongs to the shaft, not the fixed split blocks.
-  cyl(pinion,.206,.40,red,-1.26,0,0);
-  for (const x of [-1.485,-1.38,-1.13,-1.035]) {
-    cyl(pinion,.254,.047,redEdge,x,0,0);
-    bolts(pinion,x-.025,.214,12,.022,M.dark,false,0);
-  }
-  cyl(pinion,.227,.019,joint,-1.27,0,0);
-
-  const motor=addGroup(drive,'stationary-grey-motor',-4.32,pinY,pinZ);
-  cyl(motor,.685,.72,motorGray,0,0,0);
-  for(const side of [-1,1]){
-    cyl(motor,.703,.055,motorEdge,side*.345,0,0);
-    cyl(motor,.626,.075,M.dark,side*.405,0,0);
-    sector(motor,.545,.662,.072,0,tau,motorGray,side*.447,false,0,0);
-    // Circular wire screen over a dark fan cavity on each face.
-    for(let n=-10;n<=10;n++){
-      const v=n*.052,span=2*Math.sqrt(.543**2-v*v);
-      box(motor,.011,span,.009,motorEdge,side*.473,0,v);
-      box(motor,.011,.009,span,motorEdge,side*.474,v,0);
-    }
-    cyl(motor,.113,.094,motorGray,side*.50,0,0);
-    for(let n=0;n<4;n++){
-      const a=n*tau/4;
-      const spoke=box(motor,.025,.036,.46,motorGray,side*.482,.32*Math.sin(a),.32*Math.cos(a));
-      spoke.rotation.x=-a;
-    }
-  }
-  // Dark ventilation slot banks on the curved motor shroud.
-  for(let i=0;i<12;i++){
-    const a=i*tau/12;
-    for(let n=-3;n<=3;n++){
-      const vent=box(motor,.022,.102,.012,M.slot,n*.054,.686*Math.sin(a),.686*Math.cos(a));
-      vent.rotation.x=-a;
-    }
-  }
-  box(motor,1.20,.19,1.32,baseGray,0,-1.10,0);
-  box(motor,1.09,.20,1.19,M.base,0,-.91,0);
-  for (const zz of [-.40,.40]) {
-    box(motor,.79,.38,.215,motorGray,0,-.65,zz);
-    box(motor,.90,.07,.29,motorEdge,0,-.79,zz);
-    for(const xx of [-.31,.31]) nut(motor,xx,-.744,zz,.04);
-  }
-  // Stationary coupling screen. Discrete bar geometry keeps red visible; a
-  // removable upper half opens in section. No transparent blending required.
-  const cage=addGroup(drive,'stationary-coupling-screen',-3.59,pinY,pinZ);
-  for(const xx of [-.29,0,.29])
-    sector(cage,.306,.319,.022,-.22,Math.PI+.22,motorEdge,xx,true,0,0);
-  for(let i=0;i<=18;i++){
-    const a=-.22+i*(Math.PI+.44)/18;
-    cyl(cage,.006,.58,motorEdge,0,.314*Math.sin(a),.314*Math.cos(a),'x',6,true);
+  const webGeo=new THREE.ExtrudeGeometry(web,{depth:.092,curveSegments:28,bevelEnabled:false});
+  webGeo.translate(0,0,-.046);webGeo.rotateY(Math.PI/2);
+  mesh(gearRotor,webGeo,M.tooth).name='开孔齿圈腹板';
+  sector(gearRotor,1.413,1.522,.18,0,tau,M.flangeRed,0,false,0);
+  for(const s of [-1,1]) {
+    sector(gearRotor,1.41,1.522,.036,0,tau,M.flangeRed,s*.103,false,0);
+    ring(gearRotor,1.49,.012,M.flangeRed,s*.129,0,0);
+    bolts(gearRotor,s*.142,1.465,48,.026,M.flangeRed,false,0);
   }
 
-  const sideSupport = part('pinion-bearings','小齿轮轴承座',
-    '红色联轴器旁，传动轴穿过固定在底座上的剖分轴承座；两个支点分列小齿轮两侧。外部可辨认上盖、水平接缝、压紧螺栓和轴端密封。照片未露出轴承内部，内部型式不作推定。',
-    [-2.78-endOffset,1.43,1.48],[.15,1.0,2.40]);
-  for(const [id,x] of [['outboard',-2.78],['inboard',-1.90]]){
-    const h=addGroup(sideSupport,'pinion-bearing-'+id,x-endOffset,pinY,pinZ);
-    box(h,.60,.16,.76,baseGray,0,-1.10,0);
-    plinth(h,.42,.68,.67,.48,baseGray,-1.02);
-    box(h,.54,.072,.71,M.dark,0,-.316,0);
-    box(h,.43,.065,.64,castEdge,0,-.249,0);
-    // Lower casting and domed cap surround an open bore on the shaft axis.
-    box(h,.318,.145,.45,casting,0,-.172,0);
-    sector(h,.106,.218,.335,Math.PI+.015,tau-.015,casting,0,false,0);
-    sector(h,.106,.221,.335,.018,Math.PI-.018,castEdge,0,false,0);
-    for(const zz of [-.211,.211]){
-      box(h,.331,.068,.102,casting,0,-.037,zz);
-      box(h,.333,.010,.108,joint,0,.001,zz);
-      box(h,.331,.086,.108,castEdge,0,.049,zz);
-      for(const xx of [-.093,.093])nut(h,xx,.097,zz,.033);
-    }
-    for(const ss of [-1,1]){
-      sector(h,.087,.154,.040,0,tau,oiled,ss*.176,false,0);
-      sector(h,.088,.114,.012,0,tau,joint,ss*.203,false,0);
-    }
-    for(const xx of [-.148,.148])for(const zz of [-.267,.267])nut(h,xx,-.204,zz,.035);
-    cyl(h,.023,.044,M.steelBright,.056,.239,0,'y',8);
-    cyl(h,.029,.013,redEdge,.056,.266,0,'y',10);
-  }
-
-  const support=part('bearings','两端主轴承座',
-    '给矿端和排矿端各有一座白灰色主轴承座，环抱中空轴并将筒体重量传到底部基础。上盖与底座固定，轴颈在座孔中转动。这里按外部照片表现壳体、接缝和紧固件。',[-3.0,2.52,.38],[0,0,0]);
-  for(const side of [-1,1]){
-    const h=addGroup(support,'trunnion-bearing-'+(side<0?'feed':'discharge'),side*2.99,0,0);
-    box(h,1.31,.20,1.62,baseGray,0,.12,0);
-    plinth(h,.98,1.02,1.41,1.15,baseGray,.22);
-    box(h,1.06,.13,1.33,M.base,0,1.28,0);
-    box(h,.94,.095,1.31,mainWhite,0,1.387,0);
-    plinth(h,.716,.40,1.12,.95,mainWhite,1.434);
-    // Split joint surrounds (rather than crosses) the trunnion.
-    sector(h,.351,.595,.704,Math.PI+.005,tau-.005,mainWhite,0,false,CY);
-    sector(h,.351,.599,.718,.005,Math.PI-.005,mainWhite,0,false,CY);
+  const guard=part('gear-guard','分段式黄色齿轮罩',
+    '弧形护罩固定在底座上。上段带有接合边、螺栓和红色拉手，下面的箱体包住啮合区。拆解时可对照罩板、齿圈与小齿轮的位置。',
+    [gearX,CY+1.60,1.19],[-.66,3.0,1.87]);
+  const lifted=mount(guard,'ball-mill-guard-segment',gearX,CY,0);
+  const casing=mount(group,'ball-mill-fixed-gear-housing',gearX,CY,0);
+  casing.userData.partId='gear-guard';
+  function cap(root,start,end,cut){
+    sector(root,1.985,2.03,.514,start,end,M.guardYellow,0,cut,0);
+    sector(root,1.962,1.985,.510,start,end,M.guardInside,0,cut,0);
     for(const s of [-1,1]){
-      sector(h,.336,.425,.032,0,tau,M.dark,s*.370,false,CY);
-      sector(h,.327,.358,.032,0,tau,M.steelBright,s*.392,false,CY);
-      for(const z of [-.508,.508]){
-        box(h,.704,.092,.267,mainWhite,0,CY+s*.052,z);
+      sector(root,1.855,2.044,.034,start,end,M.guardYellow,s*.262,cut,0);
+      sector(root,2.013,2.051,.020,start,end,M.guardEdge,s*.285,cut,0);
+      sector(root,1.849,1.87,.043,start,end,M.guardEdge,s*.266,cut,0);
+    }
+    for(const a of [start,end]){
+      const y=Math.sin(a),z=Math.cos(a);
+      for(const s of [-1,1]){
+        box(root,.073,.045,.226,M.guardEdge,s*.263,1.955*y,1.955*z,cut).rotation.x=-a;
+        for(const r of [1.89,2.018])cyl(root,.020,.076,M.dark,s*.262,r*y,r*z,'y',6,cut).rotation.x=-a;
       }
+      box(root,.612,.043,.045,M.guardEdge,0,2.039*y,2.039*z,cut).rotation.x=-a;
     }
-    for(const z of [-.530,.530]){
-      box(h,.714,.012,.235,joint,0,CY,z);
-      for(const x of [-.217,.217])nut(h,x,CY+.107,z,.051);
-    }
-    for(const x of [-.372,.372]) for(const z of [-.525,.525]) nut(h,x,1.443,z,.049);
-    // Lifting eye and small oil inlet are external fittings, not internal detail.
-    const eye=ring(h,.067,.019,mainWhite,.16,CY+.643,0);
-    eye.name='主轴承盖吊耳';
-    cyl(h,.035,.075,M.steel,-.12,CY+.624,-.02,'y',10);
-    cyl(h,.036,.015,redEdge,-.12,CY+.665,-.02,'y',12);
   }
-  return {drive,pinion,support};
+  cap(lifted,.016,Math.PI*.548,true);
+  cap(casing,Math.PI*.548+.015,Math.PI-.012,false);
+  // Lower return casing surrounds the wheel. At the drive side the case
+  // widens around the pinion instead of crossing the gear mesh.
+  cap(casing,Math.PI,Math.PI*1.82,false);
+  cap(casing,Math.PI*1.82,tau-.32,true);
+  for(const s of [-1,1]) {
+    box(casing,.74,.054,.38,M.dark,0,-CY+.027,s*.46);
+    box(casing,.53,.22,.19,M.guardYellow,0,-CY+.146,s*.46);
+    for(const x of [-.315,.315]) nut(casing,x,-CY+.054,s*.46,.032);
+  }
+  const hood=mount(casing,'小齿轮检视箱',0,-.35,pinZ);
+  const cover=mount(hood,'检视门与红色拉手',0,0,0);
+  cover.userData.cutaway=true;
+  for(const side of [-1,1]) {
+    // Thin panels leave an open passage for the drive shaft.
+    sector(cover,.141,.308,.025,0,tau,M.guardYellow,side*.262,false,0);
+    sector(cover,.137,.177,.034,0,tau,M.darkTeal,side*.275,false,0);
+    bolts(cover,side*.291,.154,8,.013,M.steelBright,false,0);
+    box(cover,.04,.82,.106,M.guardEdge,side*.266,-.031,.257);
+  }
+  box(cover,.506,.047,.40,M.guardYellow,0,.317,.105);
+  box(cover,.516,.78,.045,M.guardYellow,0,-.05,.316);
+  box(cover,.58,.055,.56,M.guardEdge,0,.368,.092);
+  box(cover,.442,.42,.024,M.guardEdge,0,.064,.346);
+  box(cover,.401,.39,.022,M.guardYellow,0,.064,.364);
+  for(const x of [-.17,.17])for(const y of [-.089,.21])cyl(cover,.017,.018,M.dark,x,y,.384,'z',6);
+  for(const y of [.0,.135])cyl(cover,.011,.09,red,0,y,.418,'z',10);
+  cyl(cover,.012,.135,red,0,.0675,.46,'y',10);
+  const handle=mount(lifted,'分段罩提手',0,.778,1.93);
+  handle.rotation.x=-.384;
+  handle.userData.cutaway=true;
+  for(const y of [-.135,.135])cyl(handle,.013,.098,red,0,y,-.016,'z',10);
+  cyl(handle,.014,.292,red,0,0,.036,'y',12);
+
+  const train=part('clutch','气动离合器与小齿轮',
+    '低速同步电机经气动摩擦离合器带动小齿轮，再由小齿轮带动出料端大齿圈。剖视移开固定网罩，露出红漆鼓壳、连接螺栓和传动轴。',
+    [gearX+1.42,pinY+.28,pinZ+.26],[1.68,1.40,3.60]);
+  const pinion=mount(train,'pinion-shaft-and-coupling',gearX,pinY,pinZ);
+  teeth(pinion,pinionTeeth,.37,lineAngle+Math.PI+Math.PI/pinionTeeth);
+  cyl(pinion,.188,.37,M.tooth,0,0,0);
+  cyl(pinion,.105,2.37,M.steel,.55,0,0);
+  for(const s of [-1,1])cyl(pinion,.141,.042,edge,s*.19,0,0);
+  const clutchX=1.41;
+  cyl(pinion,.312,.57,red,clutchX,0,0);
+  for(const x of [1.117,1.22,1.61,1.71]){
+    cyl(pinion,.37,.044,red,x,0,0);
+    bolts(pinion,x+.024,.336,20,.019,edge,false,0);
+  }
+  for(let i=0;i<10;i++){
+    const a=i*tau/10;
+    box(pinion,.369,.038,.04,red,1.411,.313*Math.sin(a),.313*Math.cos(a)).rotation.x=-a;
+  }
+  cyl(pinion,.148,.22,red,1.02,0,0);
+  const cage=mount(train,'stationary-coupling-screen',gearX+clutchX,pinY,pinZ);
+  cage.userData.cutaway=true;
+  for(let i=-8;i<=8;i++)sector(cage,.417,.426,i%8===0?.023:.006,-.1,Math.PI+.1,edge,i*.048,false,0);
+  for(let i=0;i<=31;i++) {
+    const a=-.1+i*(Math.PI+.2)/31;
+    cyl(cage,.004,.77,edge,0,.422*Math.sin(a),.422*Math.cos(a),'x',6);
+  }
+  for(const s of [-1,1]) {
+    for(const x of [-.384,.384])box(cage,.024,.55,.026,M.guardYellow,x,-.312,s*.42);
+    box(cage,.776,.030,.025,M.guardYellow,0,-.59,s*.42);
+    for(let n=-7;n<=7;n++)box(cage,.005,.53,.005,edge,n*.048,-.31,s*.42);
+    for(let n=0;n<=10;n++)box(cage,.77,.005,.005,edge,0,-.05-n*.05,s*.42);
+  }
+  const support=part('pinion-bearings','小齿轮轴承座',
+    '传动轴的两座剖分式轴承座分列小齿轮两边。中分面、压紧螺栓和两侧轴封清晰可见，底脚接在同一座传动基础上。',
+    [gearX+.46,pinY+.20,pinZ+.18],[1.45,.25,3.64]);
+  for(const [name,dx] of [['outboard',-.46],['inboard',.46]]) {
+    const h=mount(support,'pinion-bearing-'+name,gearX+dx,pinY,pinZ);
+    box(h,.408,.064,.694,M.dark,0,-.323,0);
+    box(h,.35,.061,.636,iron,0,-.261,0);
+    box(h,.295,.145,.48,iron,0,-.163,0);
+    sector(h,.115,.225,.296,Math.PI+.004,tau-.004,iron,0,false,0);
+    sector(h,.115,.23,.296,0,Math.PI,iron,0,false,0);
+    for(const s of [-1,1]){
+      const z=s*.221;
+      box(h,.306,.061,.12,iron,0,-.039,z);
+      box(h,.309,.012,.118,black,0,0,z);
+      box(h,.306,.075,.12,M.darkTeal,0,.043,z);
+      for(const x of [-.084,.084])nut(h,x,.084,z,.036);
+      sector(h,.106,.159,.043,0,tau,black,s*.156,false,0);
+      sector(h,.106,.133,.013,0,tau,M.steel,s*.182,false,0);
+      for(const x of [-.13,.13])nut(h,x,-.229,s*.271,.030);
+    }
+    const eye=ring(h,.031,.009,edge,0,.259,0);
+    eye.name='小齿轮轴承座吊环';
+  }
+  // Split support cheeks leave the bottom of the wheel casing clear.
+  const base=mount(group,'传动基础',gearX,pinY,pinZ);
+  base.userData.partId='pinion-bearings';
+  for(const s of [-1,1]) {
+    box(base,.45,pinY-.36,.966,M.base,s*.528,-(pinY+.36)/2,0);
+    box(base,.451,.046,.974,iron,s*.528,-.373,0);
+  }
+  box(base,1.50,pinY-.365,.104,M.base,0,-(pinY+.365)/2,.535);
+  // Carry the coupling screen on two rails between the bearing foundations.
+  for(const s of [-1,1]){
+    box(base,1.415,.09,.07,M.darkTeal,1.452,-.651,s*.42);
+    box(base,1.415,.017,.102,edge,1.452,-.608,s*.42);
+  }
+  box(base,1.50,.15,.044,black,0,-.447,.61);
+  for(let i=-5;i<=5;i++)box(base,.055,.129,.013,M.guardYellow,i*.116,-.447,.638).rotation.z=-.61;
+  return {pinion,gearRotor,rotor,ratio:gearTeeth/pinionTeeth,casing,base};
 }

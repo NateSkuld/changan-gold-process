@@ -468,3 +468,15 @@ body.layout-v4.tour-mode .hero-copy h1 {font-size:clamp(30px,2.7vw,40px)}
   body.layout-v4.tour-mode .hero-copy {display:none}
   body.layout-v4.tour-mode .scene-frame {height:390px}
 }
+
+.layout-v4 #field-controls [aria-pressed=true] {border-color:#bfa36d;color:#e2c994;background:#59523a33}
+#mill-inspection {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;font-size:12px;color:#c2cec5;line-height:1.65}
+#mill-return,#mill-inside {flex:none;color:var(--gold);padding:6px 0}
+#mill-detail {flex:1}
+#mill-inside {margin-right:6px}
+#mill-inspection[hidden] {display:none}
+@media(max-width:600px){
+  .layout-v4 #field-controls .field-actions {width:100%;gap:4px}
+  .layout-v4 #field-controls .field-actions button {flex:auto;padding:9px 2px;white-space:nowrap}
+  .layout-v4 #field-controls .mill-units button {padding:6px 5px}
+}

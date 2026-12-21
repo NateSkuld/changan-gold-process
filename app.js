@@ -24,6 +24,8 @@ const NODE_BY_ID = new Map(PLANT_NODES.map(node => [node.id, node]));
 const millsByUnit = Object.entries(FIELD_EQUIPMENT).filter(([,card])=>card.unit).sort((a,b)=>a[1].unit-b[1].unit);
 const linerLabel = card => card.liner==='rubber'?'橡胶衬板':'钢衬板';
 const fieldName = (id,card) => card.unit?`${card.unit}# 球磨机`:card.type||NODE_BY_ID.get(id).label;
+let millFocus=null;
+const millButtons=document.querySelectorAll('[data-inspect]');
 let lastMillNodeId=millsByUnit[0][0];
 function equipmentRecord(id, nodeId) {
   const record = EQUIPMENT.find(item => item.id === id);
@@ -90,7 +92,7 @@ function init(){
   const tickPts=[];for(let i=0;i<96;i++){const a=i/96*Math.PI*2,r=6.8;tickPts.push(new THREE.Vector3(Math.cos(a)*r,.01,Math.sin(a)*r),new THREE.Vector3(Math.cos(a)*(r+(i%8===0?.19:.08)),.01,Math.sin(a)*(r+(i%8===0?.19:.08))));}baseRing.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(tickPts),new THREE.LineBasicMaterial({color:0xb9a679,transparent:true,opacity:.25})));
   outline=new THREE.Box3Helper(new THREE.Box3(),0xd1b37c);outline.material.transparent=true;outline.material.opacity=.25;outline.visible=false;scene.add(outline);
   new ResizeObserver(resize).observe(viewport);resize();
-  if(location.hash!=='#mill-exterior'&&!drawingFromHash())selectEquipment('cone',true);
+  if(!millFromHash()&&!drawingFromHash())selectEquipment('cone',true);
   renderer.domElement.addEventListener('pointerdown',e=>lastPointer={x:e.clientX,y:e.clientY});
   renderer.domElement.addEventListener('pointerup',e=>{if(Math.hypot(e.clientX-lastPointer.x,e.clientY-lastPointer.y)>5)return;const hit=pick(e);if(!hit)return;if(state.overview){const id=ancestorValue(hit.object,'nodeId');if(id)selectPlantNode(id);}else{const id=ancestorValue(hit.object,'partId');if(id)selectPart(id);}});
   renderer.domElement.addEventListener('pointermove',e=>{const hit=pick(e);renderer.domElement.style.cursor=hit?'pointer':'grab';
@@ -159,7 +161,7 @@ function makeHotspot(label,num,callback,position,type='part'){
   hotspotLayer.append(button);trackHotspot(button,position,type);return button;
 }
 function partHotspots(){
-  clearHotspots();if(!current)return;
+  clearHotspots();if(!current||millFocus)return;
   const favored={mill:['gear-guard','pinion-bearings','bearings'],flotation:['flotation-tank','flotation-drive','flotation-rotor']};
   let parts=current.parts.filter(p=>favored[state.id]?.includes(p.id));
   if(state.view==='cutaway'&&current.operationGuide){
@@ -171,6 +173,8 @@ function partHotspots(){
   if(state.view==='exploded'){
     const ids=explosion.steps[activeExplosionStep()]?.parts||[];
     parts=explosion.progress===1?current.parts:current.parts.filter(p=>ids.includes(p.id));
+    if(state.id==='mill'&&explosion.progress===1)
+      parts=parts.filter(p=>['shell','liners','grate','liner-panel','gear','bearings','drive'].includes(p.id));
   }
   if(!parts.length)parts=current.parts.filter((p,i)=>i===0||i===2||i===current.parts.length-1);
   for(const p of parts){
@@ -195,8 +199,8 @@ function renderFieldControls(){
   panel.hidden=!card||state.overview;
   if(panel.hidden)return;
   $('field-heading').textContent=card.unit?'按机号查看球磨机':fieldName(state.nodeId,card);
-  $('mill-units').hidden=!card.unit;$('field-liner').hidden=!card.unit||!renderer;
-  $('field-bearing').hidden=!card.unit||!renderer;
+  $('mill-units').hidden=!card.unit;
+  for(const b of millButtons)b.hidden=!card.unit||!renderer;
   for(const b of $('mill-units').children)b.setAttribute('aria-pressed',String(b.dataset.millNode===state.nodeId));
 }
 function activeDrawing(){
@@ -211,17 +215,19 @@ for(const [key,d] of Object.entries(DRAWINGS)){
 }
 for(const [id,card] of millsByUnit){
   const b=document.createElement('button');b.type='button';b.dataset.millNode=id;
-  const unit=document.createElement('strong'),liner=document.createElement('span');unit.textContent=`${card.unit}# 球磨机`;liner.textContent=linerLabel(card);b.append(unit,liner);
+  const unit=document.createElement('strong'),liner=document.createElement('span');unit.textContent=`${card.unit}# 球磨机`;liner.textContent=linerLabel(card)+' · '+card.length/1000+' m';b.append(unit,liner);
   b.onclick=()=>{if(state.nodeId!==id)selectEquipment('mill',false,id,true);};
   $('mill-units').append(b);
 }
 function selectEquipment(id,initial=false,nodeId=null,compare=false){
+  const compareFocus=compare?millFocus:null;
   const assembly=compare&&state.view==='exploded'?{progress:explosion.progress,target:explosion.target,playing:explosion.playing}:null;
   const previousPart=compare?state.selected:null, previousStep=compare?operationStep:-1;
   const previousView=compare&&camera?{eye:camera.position.clone(),target:controls.target.clone()}:null;
   if(id==='mill'){
     if(!nodeId)nodeId=lastMillNodeId;
     lastMillNodeId=nodeId;
+    if(millFromHash()&&!initial)history.replaceState(null,'','#mill-'+FIELD_EQUIPMENT[nodeId].unit);
     if(state.id!=='mill'&&state.view==='solid')state.view='cutaway';
   }else if(id==='spiral'&&!nodeId)nodeId='spiral-classifier';
   else if(id==='thickener'&&!nodeId)nodeId='concentrate-thickener';
@@ -245,13 +251,19 @@ function selectEquipment(id,initial=false,nodeId=null,compare=false){
     viewport.setAttribute('aria-label',`可旋转的${name}三维模型${field.unit?'，'+linerLabel(field):''}。可在零件目录中查看结构。`);
   }
   document.querySelectorAll('.equipment-card').forEach(b=>{const active=b.dataset.equipment===id;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
-  if(!renderer)return;stage.clear();current=getModel(id);stage.add(current.group);stage.visible=true;processGroup.visible=false;baseRing.visible=true;grid.scale.setScalar(1);scene.fog.density=.014;outline.visible=false;controls.minDistance=6;controls.maxDistance=30;updateShadowCoverage();applyView(state.view,initial);partHotspots();resetCamera(initial);resize();
+  if(!renderer)return;stage.clear();current=getModel(id);stage.add(current.group);stage.visible=true;processGroup.visible=false;baseRing.visible=true;grid.scale.setScalar(1);scene.fog.density=.014;outline.visible=false;controls.minDistance=id==='mill'?1.1:6;controls.maxDistance=30;updateShadowCoverage();applyView(state.view,initial);partHotspots();resetCamera(initial);resize();
   if(assembly){seekExplosion(assembly.progress,true);explosion.target=assembly.target;explosion.playing=assembly.playing;updatePlay();}
+  if(compareFocus){inspectMill(compareFocus,true);return;}
   if(previousView){cameraTween=false;camera.position.copy(previousView.eye);controls.target.copy(previousView.target);controls.update();}
   if(previousStep>=0&&state.view==='cutaway')setOperationStep(previousStep);
   if(previousPart)selectPart(previousPart,false);
 }
 function applyView(view,immediate=false){
+  const exitingInside=millFocus==='inside';
+  millFocus=null;
+  if(exitingInside)immediate=true;
+  $('mill-inspection').hidden=true;
+  for(const b of millButtons)b.setAttribute('aria-pressed','false');
   setDrawingElevation(false);
   state.view=view;
   document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b.dataset.view===view);b.setAttribute('aria-pressed',String(b.dataset.view===view));});
@@ -272,7 +284,7 @@ function applyView(view,immediate=false){
     updateShadowCoverage();
   }
   state.selected=null;outline.visible=false;$('part-drawer').hidden=true;
-  renderOperationGuide();updatePlay();partHotspots();resetCamera();
+  renderOperationGuide();updatePlay();partHotspots();resetCamera(immediate);
 }
 function renderOperationGuide(){
   operationStep=-1;current?.setOperationStep?.(-1);cyclePhase='';cyclePercent=-1;
@@ -408,6 +420,7 @@ function fitEquipmentCamera(model,view,camera,eye,target){
   if(!model||!Number.isFinite(camera.aspect)||camera.aspect<=0)return initialDistance;
   model.group.updateWorldMatrix(true,true);
   const bounds=view==='exploded'?explosionEnvelope(model):new THREE.Box3(),partBounds=new THREE.Box3();
+  const individual=model.group.userData.equipmentId==='mill'?[]:null;
   // Measure the requested final pose without moving parts during their transition.
   for(const part of model.parts){
     partBounds.setFromObject(part.root);
@@ -416,12 +429,13 @@ function fitEquipmentCamera(model,view,camera,eye,target){
     const origin=part.root.position.clone();
     if(part.root.parent){destination.applyMatrix4(part.root.parent.matrixWorld);origin.applyMatrix4(part.root.parent.matrixWorld);}
     bounds.union(partBounds.translate(destination.sub(origin)));
+    individual?.push(partBounds.clone());
   }
   if(bounds.isEmpty())return initialDistance;
   const direction=eye.clone().sub(target).normalize(),right=new THREE.Vector3().crossVectors(camera.up,direction).normalize(),up=new THREE.Vector3().crossVectors(direction,right);
   const tanV=Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()/2)),tanH=tanV*camera.aspect;
   let fit=0;
-  for(const x of [bounds.min.x,bounds.max.x])for(const y of [bounds.min.y,bounds.max.y])for(const z of [bounds.min.z,bounds.max.z]){
+  for(const box of individual||[bounds])for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
     const offset=new THREE.Vector3(x,y,z).sub(target);
     fit=Math.max(fit,offset.dot(direction)+Math.max(Math.abs(offset.dot(right))/tanH,Math.abs(offset.dot(up))/tanV));
   }
@@ -431,6 +445,9 @@ function fitEquipmentCamera(model,view,camera,eye,target){
 }
 function resetCamera(immediate=false){
   if(!camera)return;
+  const inside=millFocus==='inside'&&!state.overview;
+  const zoom=inside?Math.min(.44,.55*camera.aspect):1;
+  if(camera.zoom!==zoom){camera.zoom=zoom;camera.updateProjectionMatrix();}
   if(processTour.snapshot.active&&tourCameraBounds){frameProcessTour(immediate);return;}
   const mobile=matchMedia('(max-width:760px)').matches;
   if(state.overview&&plantModel){
@@ -467,19 +484,30 @@ function resetCamera(immediate=false){
     if(state.id==='crusher'){cameraGoal.set(8.5,7,14).multiplyScalar(distance);targetGoal.set(.4,2.3,0);}
     if(state.id==='screen'){cameraGoal.set(8.5,7.5,14.5).multiplyScalar(distance);targetGoal.set(0,2.5,0);}
     if(state.id==='conveyor'){cameraGoal.set(7.5,5.8,12.7).multiplyScalar(distance);targetGoal.set(0,1.4,0);}
-    if(state.id==='mill'&&state.view==='solid'){targetGoal.set(-.55,1.65,.30);cameraGoal.set(-5.5,5.05,12.1).multiplyScalar(distance);}
+    if(state.id==='mill'&&!exploded){
+      targetGoal.set(1.04,1.96,.83);
+      cameraGoal.copy(targetGoal).add(new THREE.Vector3(state.view==='solid'?-.34:-.43,.225,1).normalize().multiplyScalar(9.6));
+    }
     if(exploded){const envelope=explosionEnvelope(current);if(!envelope.isEmpty()){targetGoal.copy(envelope.getCenter(new THREE.Vector3()));cameraGoal.copy(targetGoal).add(new THREE.Vector3(...(current.explosionCamera||[.52,.27,.85])).normalize().multiplyScalar(12));}}
     controls.maxDistance=Math.max(30,fitEquipmentCamera(current,state.view,camera,cameraGoal,targetGoal)*1.1);
-    if(state.id==='mill'&&state.view==='solid'&&state.selected==='pinion-bearings'){
-      // Look across the drive shaft so that the two stationary housings read as a pair.
-      const p=current.parts.find(item=>item.id==='pinion-bearings');
-      if(p){targetGoal.copy(p.anchor);cameraGoal.copy(targetGoal).add(new THREE.Vector3(-.30,.33,1).normalize().multiplyScalar(mobile?7.5:6.4));}
+    if(state.id==='mill'&&millFocus){
+      const card=FIELD_EQUIPMENT[state.nodeId],h=card.length/2000,steel=card.liner==='steel';
+      const views={
+        transmission:[[h+.63,1.89,2.065],[-.20,.30,1],3.25,5.42],
+        bearings:[[-h-.936,1.42,0],[-.85,.41,1],6.73,4.78],
+        liners:[[0,2.08,0],[-.58,.23,1],6.49,9.21],
+        inside:[[h,2.18,0],[-1,.025,.01],2*h-.42,0],
+        outlet:steel?[[h+.10,2.18,0],[-1,.13,.37],5.65,10.18]:[[h+.99,2.18,0],[.50,.20,1],2.75,3.52],
+      };
+      const [target,direction,minVertical,minHorizontal]=views[millFocus];
+      targetGoal.set(...target);
+      cameraGoal.copy(targetGoal).add(new THREE.Vector3(...direction).normalize().multiplyScalar(Math.max(minVertical,minHorizontal/camera.aspect)));
     }
   }
   cameraTween=true;
-  if(immediate||reduceMotion){camera.position.copy(cameraGoal);controls.target.copy(targetGoal);cameraTween=false;controls.update();}
+  if(immediate||reduceMotion||inside){camera.position.copy(cameraGoal);controls.target.copy(targetGoal);cameraTween=false;controls.update();}
 }
-function selectPart(id,scrollToPart=true){if(state.view==='exploded'&&!state.overview){explosion.playing=false;explosion.target=explosion.progress;updatePlay();}const restoreFocus=$('part-list').contains(document.activeElement);if(!current||state.overview)return;const p=current.parts.find(x=>x.id===id);if(!p)return;state.selected=id;const i=current.parts.indexOf(p);$('part-title').textContent=p.name;$('part-counter').textContent=`${String(i+1).padStart(2,'0')} / ${String(current.parts.length).padStart(2,'0')}`;$('part-description').textContent=equipmentRecord(state.id,state.nodeId).partDescriptions?.[id]||p.description;$('part-list').replaceChildren();current.parts.forEach((part,n)=>{const b=document.createElement('button');b.className=part.id===id?'selected':'';b.innerHTML=`<span class="part-name">${part.name}</span><span>${String(n+1).padStart(2,'0')} ↗</span>`;b.onclick=()=>selectPart(part.id);$('part-list').append(b);});$('part-drawer').hidden=false;$('part-drawer').querySelector('.part-content').scrollTop=0;if(scrollToPart)$('part-drawer').scrollIntoView({block:'nearest',behavior:reduceMotion?'instant':'smooth'});if(restoreFocus)$('part-list').querySelector('.selected')?.focus({preventScroll:true});for(const h of hotspotItems)h.button.classList.toggle('selected',h.button.textContent.includes(p.name));outline.box.setFromObject(p.root);outline.visible=true;}
+function selectPart(id,scrollToPart=true){if(state.view==='exploded'&&!state.overview){explosion.playing=false;explosion.target=explosion.progress;updatePlay();}const restoreFocus=$('part-list').contains(document.activeElement);if(!current||state.overview)return;const p=current.parts.find(x=>x.id===id);if(!p)return;if(millFocus&&!p.root.visible)applyView('cutaway',true);state.selected=id;const i=current.parts.indexOf(p);$('part-title').textContent=p.name;$('part-counter').textContent=`${String(i+1).padStart(2,'0')} / ${String(current.parts.length).padStart(2,'0')}`;$('part-description').textContent=equipmentRecord(state.id,state.nodeId).partDescriptions?.[id]||p.description;$('part-list').replaceChildren();current.parts.forEach((part,n)=>{const b=document.createElement('button');b.className=part.id===id?'selected':'';b.innerHTML=`<span class="part-name">${part.name}</span><span>${String(n+1).padStart(2,'0')} ↗</span>`;b.onclick=()=>selectPart(part.id);$('part-list').append(b);});$('part-drawer').hidden=false;$('part-drawer').querySelector('.part-content').scrollTop=0;if(scrollToPart)$('part-drawer').scrollIntoView({block:'nearest',behavior:reduceMotion?'instant':'smooth'});if(restoreFocus)$('part-list').querySelector('.selected')?.focus({preventScroll:true});for(const h of hotspotItems)h.button.classList.toggle('selected',h.button.textContent.includes(p.name));outline.box.setFromObject(p.root);outline.visible=!millFocus;}
 function closeParts(){const restoreFocus=$('part-drawer').contains(document.activeElement);$('part-drawer').hidden=true;if(restoreFocus)$('parts-button').focus({preventScroll:true});state.selected=null;if(outline)outline.visible=false;for(const h of hotspotItems)h.button.classList.remove('selected');}
 function selectPlantNode(id){
   const node=NODE_BY_ID.get(id);if(!node)return;
@@ -489,6 +517,7 @@ function selectPlantNode(id){
 function revealWorkspace(){const behavior=reduceMotion?'instant':'smooth';if(matchMedia('(max-width:900px)').matches)document.querySelector('.viewer-panel').scrollIntoView({block:'start',behavior});else window.scrollTo({top:0,behavior});}
 function enterProcess(){
   $('drawing-controls').hidden=true;
+  if(millFocus){millFocus=null;camera.zoom=1;camera.updateProjectionMatrix();}
   leaveTourForNavigation();revealWorkspace();
   if(!renderer){showManual('process');return;}
   closeParts();state.overview=true;$('field-controls').hidden=true;$('operation-panel').hidden=true;$('equipment-connections').hidden=true;explosion.playing=false;if(explosion.guides)explosion.guides.group.visible=false;$('explosion-panel').hidden=true;document.body.classList.remove('exploded-mode');updatePlay();document.body.classList.add('process-mode');
@@ -679,6 +708,7 @@ function updateProcessTour(dt){
 function collectLabelBounds(root,cache){
   const bounds=new THREE.Box3(),meshBounds=new THREE.Box3();
   for(let parent=root;parent;parent=parent.parent)if(!parent.visible)return bounds;
+  if(root.userData.labelBounds)return bounds.copy(root.userData.labelBounds).applyMatrix4(root.matrixWorld);
   root.traverseVisible(object=>{
     if(!object.isMesh||object.userData.labelObstacle===false)return;
     const material=object.material;
@@ -766,7 +796,7 @@ function animate(now){requestAnimationFrame(animate);if(document.hidden){last=no
       if(state.running)current.update?.(dt,state.time);
       if(state.view==='cutaway')updateOperationCycle();
     }
-    if(state.selected){const p=current.parts.find(x=>x.id===state.selected);outline.box.setFromObject(p.root);}
+    if(state.selected&&outline.visible){const p=current.parts.find(x=>x.id===state.selected);outline.box.setFromObject(p.root);}
   }
   if(state.overview&&state.running)plantModel?.update(dt,state.time);
   controls.update();scene.updateMatrixWorld();updateHotspots();renderer.render(scene,camera);
@@ -840,12 +870,32 @@ for(const [index,step]of PROCESS_TOUR_STEPS.entries()){
 
 // Every visible control has a corresponding stateful operation.
 $('field-data').onclick=()=>showManual('field');
-$('field-liner').onclick=()=>{if(state.view!=='cutaway')applyView('cutaway');selectPart('liners');};
-$('field-bearing').onclick=()=>{
-  applyView('solid');
-  selectPart('pinion-bearings');
-  resetCamera();
-};
+function inspectMill(kind,immediate=false){
+  if(state.id!=='mill'||state.overview||!current)return;
+  const steel=FIELD_EQUIPMENT[state.nodeId].liner==='steel';
+  const captions={
+    inside:steel?'从给料端看向排矿端，可见两圈格子板和斜向长孔。':'从给料端看向排矿端，可见橡胶提升条、扇形端衬和溢流孔。',
+    bearings:steel?'给矿端主轴承 · 移开中空轴，查看下方的 120° 轴瓦和回油管。':'给矿端主轴承 · 近侧剖开，露出两列鼓形滚子和内圈。',
+    transmission:'传动侧 · 移开护罩，查看小齿轮两侧的轴承座和红色气动离合器。',
+    liners:steel?'钢衬板 · 20 列波形筒衬长短交错，右端为格子板。':'橡胶衬板 · 提升条沿筒壁纵向延伸，扇形端衬围绕中心孔排列。',
+    outlet:steel?'格子排矿 · 左侧为双圈格子板，右侧为板后的簸箕板。':'溢流排矿 · 沿中空轴查看排矿管内的螺旋筋和弧形扩口。',
+  };
+  const exitingInside=millFocus==='inside';
+  applyView('cutaway',true);
+  if(!kind)return;
+  millFocus=kind;
+  current.setInspection(kind);
+  $('operation-panel').hidden=true;
+  $('mill-inspection').hidden=false;
+  $('mill-detail').textContent=captions[kind];
+  $('mill-inside').hidden=!['inside','liners'].includes(kind);
+  $('mill-inside').textContent=kind==='inside'?'剖看衬板':'进入筒内';
+  for(const b of millButtons)b.setAttribute('aria-pressed',String(b.dataset.inspect===(kind==='inside'?'liners':kind)));
+  clearHotspots();resetCamera(immediate||exitingInside);
+}
+for(const b of millButtons)b.onclick=()=>inspectMill(b.dataset.inspect===millFocus?null:b.dataset.inspect);
+$('mill-inside').onclick=()=>inspectMill(millFocus==='inside'?'liners':'inside',true);
+$('mill-return').onclick=()=>inspectMill(null);
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>applyView(b.dataset.view));
 $('play-button').onclick=()=>{
   if(processTour.snapshot.active){toggleProcessTour();return;}
@@ -868,7 +918,7 @@ $('explosion-range').addEventListener('input',event=>seekExplosion(Number(event.
 $('explosion-expand').onclick=()=>seekExplosion(1);
 $('explosion-collapse').onclick=()=>seekExplosion(0);
 $('explosion-replay').onclick=()=>{if(state.overview||state.view!=='exploded')return;seekExplosion(0,true);explosion.playing=true;updatePlay();};
-$('reset-button').onclick=()=>{setDrawingElevation(false);if(state.id==='mill'&&state.selected==='pinion-bearings')closeParts();resetCamera();toast('已重置观察视角');};
+$('reset-button').onclick=()=>{setDrawingElevation(false);if(millFocus&&!state.overview)inspectMill(null);resetCamera();toast('已重置观察视角');};
 $('labels-button').onclick=()=>{state.labels=!state.labels;$('labels-button').setAttribute('aria-pressed',String(state.labels));$('labels-button').querySelector('.toggle').classList.toggle('active',state.labels);};
 $('parts-button').onclick=()=>{if(!current)return;if(!$('part-drawer').hidden){closeParts();return;}selectPart(current.parts[0].id);};
 $('close-parts').onclick=closeParts;
@@ -896,13 +946,18 @@ $('fullscreen-button').onclick=async()=>{try{if(document.fullscreenElement)await
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeParts();if(processTour.snapshot.active)pauseProcessTour('已暂停');}});
 window.addEventListener('error',event=>{if(!$('loading').hidden){$('loading').innerHTML='<span>模型加载遇到问题</span><small>请刷新页面重试，或通过原理手册查看设备说明。</small>';}});
 init();
+function millFromHash(){
+  if(location.hash==='#mill-exterior')return 'mill-primary';
+  return millsByUnit.find(([,c])=>location.hash==='#mill-'+c.unit)?.[0];
+}
 function openMillExterior(){
-  const d=drawingFromHash();
+  const d=drawingFromHash(),mill=millFromHash();
   if(d)selectEquipment(d.equipment,true,d.node);
-  else if(location.hash==='#mill-exterior')selectEquipment('mill',true,'mill-primary');
+  else if(mill)selectEquipment('mill',true,mill);
   else return;
-  applyView(d?'cutaway':'solid',true);
+  applyView(location.hash==='#mill-exterior'?'solid':'cutaway',true);
   if(renderer)resetCamera(true);
+  if(mill&&matchMedia('(max-width:900px)').matches)requestAnimationFrame(revealWorkspace);
 }
 function drawingFromHash(){
   return Object.hasOwn(DRAWINGS,location.hash.slice(1))?DRAWINGS[location.hash.slice(1)]:null;

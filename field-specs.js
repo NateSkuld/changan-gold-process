@@ -3,7 +3,7 @@
 const millMaker = '山东黄金集团烟台设计研究工程有限公司';
 function mill({unit, model, type, liner, sourceId, length, volume, charge, speed, size, capacity, current, air, oil, note}) {
   return {
-    unit, model, type, liner, sourceId, note,
+    unit, model, type, liner, sourceId, length, note,
     rows: [
       ['排矿型式', type], ['筒体内径', '2700 mm'], ['筒体工作长度', length + ' mm'],
       ['有效容积', volume + ' m³'], ['最大装球量', charge + ' t'], ['筒体工作转速', speed + ' r/min'],
@@ -21,19 +21,19 @@ export const FIELD_EQUIPMENT = {
     unit: 1, model: 'MQG2700×3600', type: '格子型', liner: 'steel', sourceId: 'IMG_7675',
     length: 3600, volume: 18.5, charge: 39, speed: 20.94, size: '10377 × 5825 × 4680',
     capacity: '12～145', current: 28, air: 'V-0.67/8 · 4 kW', oil: 'GXYZ2.5-40',
-    note: '矿方确认为钢衬板。型号和参数来自 1# 设备标示卡；产量范围不代表现场实时处理量。',
+    note: '钢衬板按展开图交错排列。格子板、簸箕板与 120° 轴瓦参照格子磨图纸，孔列及局部尺寸作了简化。',
   }),
   'mill-polishing': mill({
     unit: 2, model: 'MQCY2740', type: '溢流型', liner: 'rubber', sourceId: 'IMG_7673',
     length: 4000, volume: 20.5, charge: 35, speed: 20.9, size: '10376 × 5950 × 4680',
     current: 28.5, air: 'V-0.67/8 · 3 kW',
-    note: '矿方确认采用照片所示橡胶衬板。现场标示卡写 MQCY2740，工艺展板写 MQY2740。此卡未列产量和排矿粒度。',
+    note: '矿方确认采用照片所示橡胶衬板。现场标示卡写 MQCY2740，工艺展板写 MQY2740。存档端盖图标注 2736，机号待核对。筒长按现场卡取 4 m，轴承座参照 2736 图，橡胶分块按照片示意。',
   }),
   'mill-secondary': mill({
     unit: 3, model: 'MQCY2736', type: '溢流型', liner: 'rubber', sourceId: 'IMG_7672',
     length: 3600, volume: 18.5, charge: 32, speed: 20.9, size: '10250 × 5825 × 4680',
     capacity: '10.5～130', current: 28, air: 'V-0.67/8 · 3 kW',
-    note: '矿方确认采用照片所示橡胶衬板。现场标示卡写 MQCY2736，工艺展板写 MQY2736；产量范围不代表现场实时处理量。',
+    note: '矿方确认采用照片所示橡胶衬板。现场标示卡写 MQCY2736，工艺展板写 MQY2736。存档另有 2700×4000 格子型衬板图，机号待核对。按现场卡取 3.6 m 溢流型，轴承座参照 2736 图，橡胶分块按照片示意。',
   }),
   'spiral-classifier': {
     model: '2FG-2000', type: '螺旋分级机', sourceId: 'IMG_7674',

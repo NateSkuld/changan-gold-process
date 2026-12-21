@@ -166,28 +166,42 @@ export function createPlantSymbol(type, node = null){
   const millHalf = type === 'mill' ? 1.07 * (node?.id === 'mill-polishing' ? 4000 / 3600 : 1) : 0;
   box(millHalf ? 2*(millHalf+.35) : 2.7,.16,2,'dark',0,.08,0);
   if(type==='mill'){
-    // Use just the silhouettes that read at plant scale. The longer 2# drum
-    // has the same diameter as its neighbours; end supports stay unscaled.
-    const half=millHalf, y=1.15, gearX=-half+.06;
-    name(pipe(.75,2*half,'millWhite',0,y,0,'x'),'白漆筒体');
+    // Centre the whole machine on the node, including the offset drive.
+    // Only the working barrel grows on 2#. The gear is at the +X outlet.
+    const assembly=new THREE.Group();
+    assembly.position.set(-.47,0,-.27);
+    g.add(assembly);
+    const half=millHalf*.60, y=.99, gearX=half+.036, shaftY=y-.124, shaftZ=.735;
+    const motorX=gearX+1.068, grate=node?.id==='mill-primary';
+    mat.millMotor ??= new THREE.MeshStandardMaterial({color:0x989fa7,metalness:.24,roughness:.54});
+    name(pipe(.49,2*half,'millWhite',0,y,0,'x',assembly),'白漆筒体');
+    pipe(.525,.055,'millWhite',-half,y,0,'x',assembly);
     for(const s of [-1,1]){
-      const x=s*(half+.20);
-      pipe(.23,.40,'millWhite',s*(half+.08),y,0,'x');
-      box(.22,.90,.52,'millGrey',x,.61,0);
-      name(pipe(.325,.23,'millWhite',x,y,0,'x'),'主轴承座');
+      const x=s*(half+.34);
+      pipe(.159,.58,'millWhite',s*(half+.29),y,0,'x',assembly);
+      box(.226,.75,.54,'millGrey',x,.535,0,assembly);
+      name(pipe(grate ? .282 : .26,.215,'millWhite',x,y,0,'x',assembly),'主轴承座');
     }
-    pipe(.83,.15,'millIron',gearX,y,0,'x');
-    name(pipe(.745,.10,'millRed',gearX-.08,y,0,'x'),'红漆齿圈连接环');
-    // One continuous arch with a flat rim at either side of the gear.
+    name(pipe(grate ? .256 : .229,.13,'millWhite',-half-.53,y,0,'x',assembly),grate?'联合给料器':'鼓式给料器');
+    if(grate)for(const sign of [-1,1]){
+      name(box(.13,.2,.155,'millWhite',-half-.53,y+sign*.345,0,assembly),'对置取料斗');
+    }
+    name(pipe(.673,.112,'millIron',gearX,y,0,'x',assembly),'排矿端大齿圈');
+    name(pipe(.55,.05,'millRed',gearX+.077,y,0,'x',assembly),'红漆齿圈连接环');
+    pipe(.495,.06,'millWhite',gearX+.13,y,0,'x',assembly);
     const arch=cached('mill-upper-guard',()=>new THREE.LatheGeometry(
-      [[.853,-.14],[.923,-.14],[.923,.14],[.853,.14],[.853,-.14]].map(([r,x])=>new THREE.Vector2(r,x)),24,0,Math.PI));
-    name(add(arch,'millYellow',gearX,y,0),'黄色齿轮护罩').rotation.z=Math.PI/2;
-    for(const z of [-.886,.886])box(.28,.69,.08,'millYellow',gearX,y-.344,z);
-    const shaftY=.61, shaftZ=.80;
-    pipe(.072,1.02,'millIron',gearX+.03,shaftY,shaftZ,'x');
-    for(const dx of [-.24,.24])name(box(.15,.40,.29,'millIron',gearX+dx,.46,shaftZ),'小齿轮轴承座');
-    name(pipe(.124,.16,'millRed',gearX+.44,shaftY,shaftZ,'x'),'红漆联轴器');
-    name(pipe(.215,.45,'millGrey',gearX+.72,shaftY,shaftZ,'x'),'传动电机');
+      [[.681,-.105],[.742,-.105],[.742,.105],[.681,.105],[.681,-.105]].map(([r,x])=>new THREE.Vector2(r,x)),24,0,Math.PI));
+    name(add(arch,'millYellow',gearX,y,0,assembly),'黄色齿轮护罩').rotation.z=Math.PI/2;
+    for(const z of [-.711,.735])box(.21,.83,z<0 ? .069 : .194,'millYellow',gearX,.575,z,assembly);
+    pipe(.048,1.62,'millIron',gearX+.59,shaftY,shaftZ,'x',assembly);
+    for(const dx of [-.176,.176])name(box(.108,.781,.217,'millIron',gearX+dx,.55,shaftZ,assembly),'小齿轮轴承座');
+    name(pipe(.189,.208,'millRed',gearX+.494,shaftY,shaftZ,'x',assembly),'气动离合器');
+    name(pipe(.478,.39,'millMotor',motorX,shaftY,shaftZ,'x',assembly),'低速同步电机');
+    for(const s of [-1,1]){
+      pipe(.376,.018,'millIron',motorX+s*.199,shaftY,shaftZ,'x',assembly);
+      name(box(.096,.77,.206,'millMotor',motorX+(s<0 ? -.267 : .32),.545,shaftZ,assembly),'电机轴承座');
+    }
+    box(.735,.216,.968,'millGrey',motorX+.027,.268,shaftZ,assembly);
   }else if(type==='crusher'){
     box(1.8,1.9,1.5,'teal',0,1.1,0);const jaw=box(.9,.25,1.6,'dark',0,2.1,0);jaw.rotation.z=.2;
     for(const x of[-1.1,1.1]){const w=cyl(.65,.65,.18,'gold',x,1.2,0);w.rotation.z=Math.PI/2;}

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 // One moulded panel in local coordinates. The same closed mesh is repeated
 // round the drum, so the lift bars, seams and cut edges survive explosion.
 // Profile and panel count are illustrative, read from IMG_7682/IMG_7683.
-export function rubberPanelGeometry({ pitch, length, endSide = 0 }) {
+export function rubberPanelGeometry({ pitch, length, endSide = 0, halfBody }) {
   // t is a fraction of a panel pitch; h is an inward projection. Rounded
   // shoulders and a broad crown catch grazing light like the photographed bars.
   const profile = [[-.489, .003], [-.45, .008], [-.38, .008], [-.33, .018],
@@ -17,13 +17,13 @@ export function rubberPanelGeometry({ pitch, length, endSide = 0 }) {
     const bevel = u === 0 || u === along.length - 1 ? .80 : (u === 1 || u === along.length - 2 ? .97 : 1);
     let x, r;
     if (endSide) {
-      r = .375 + f * .714;
+      r = .419 + f * .873;
       // The photographed fan of plates tapers into an open annular collar.
-      const face = 2.095 + (1 - f) * .115;
+      const face = halfBody - .043 + (1 - f) * .26;
       x = endSide * (front ? face - h * (.57 + .4 * f) * bevel : face + .047);
     } else {
       x = length * (f - .5);
-      r = front ? 1.083 - h * bevel : 1.143;
+      r = front ? 1.283 - h * bevel : 1.35;
     }
     return [x, Math.sin(a) * r, Math.cos(a) * r];
   }
